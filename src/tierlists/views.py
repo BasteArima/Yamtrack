@@ -222,6 +222,11 @@ def edit(request, pk):
 def refresh(request, pk):
     """Refresh suggestions without modifying the current board."""
     board = get_object_or_404(TierList, owner=request.user, pk=pk)
+    if "type" in request.GET:
+        kind = request.GET["type"]
+        if kind not in boards.KINDS:
+            raise Http404
+        return JsonResponse({"cards": boards.search_library(request.user, kind)})
     return JsonResponse(
         {"revision": board.revision, "cards": boards.library(request.user, board)}
     )
@@ -415,10 +420,12 @@ def pick(request, data, pk):
     board = TierList.objects.select_for_update().get(pk=pk, owner=request.user)
     uid, fields = signing.loads(text(data.get("ticket"), 8000), salt=SALT, max_age=3600)
     check(uid == request.user.pk and fields["source"] != Sources.MANUAL)
-    check(board.kind in ("mixed", "custom", fields["media_type"]))
+    check(fields["media_type"] in boards.KINDS)
     item = resolve_item(fields)
     board.items.add(item)
-    return boards.item_data(item)
+    return boards.item_data(
+        item, boards.tracked(request.user, item.media_type, ids=[item.pk]).get(item.pk)
+    )
 
 
 @api
