@@ -25,6 +25,7 @@ import {
   scoreText,
   selected,
   storage,
+  statuses,
   tool,
   types,
 } from './ui.js'
@@ -48,7 +49,7 @@ import { initSearch } from './search.js'
 let side = storage.read('side') === true
 let size = storage.read('size') || 64
 let sort = 'recent',
-  tab = board.type === 'custom' ? 'uploads' : 'pool',
+  tab = !data.guest && board.type === 'custom' ? 'uploads' : 'pool',
   query = '',
   hidden = false
 let zones = new Map()
@@ -109,7 +110,9 @@ function trayCards() {
     found.sort((a, b) => String(c(b).date || '').localeCompare(String(c(a).date || '')))
   return found
 }
-const sources = { pool: 'Без тира', library: 'Моя библиотека', uploads: 'Мои загрузки' }
+const sources = data.guest
+  ? { pool: 'Без тира' }
+  : { pool: 'Без тира', library: 'Моя библиотека', uploads: 'Мои загрузки' }
 function drawTray() {
   const visible = trayCards()
   $('#tray-tab').selectedOptions[0].textContent = `${sources[tab]} (${visible.length})`
@@ -131,16 +134,16 @@ function draw() {
 <div class="tray-tools">
 <label class="tray-find">${icon('search')}<input type="search" class="tray-search" aria-label="Поиск в библиотеке" placeholder="Поиск в библиотеке…" value="${esc(query)}"></label>
 <select aria-label="Источник карточек" id="tray-tab">${options(sources, tab)}</select>
-<div class="tray-actions">${btn('upload', 'Загрузить', 'upload')}${hasUploads ? btn('export', 'Экспорт', 'download') : ''}${tool('filter', 'funnel', 'Статусы и обновление библиотеки')}${tool('sort', 'arrows-up-down', 'Сортировка')}</div></div>
+<div class="tray-actions">${btn('upload', 'Загрузить', 'upload')}${hasUploads ? btn('export', 'Экспорт', 'download') : ''}${data.guest ? '' : tool('filter', 'funnel', 'Статусы и обновление библиотеки')}${tool('sort', 'arrows-up-down', 'Сортировка')}</div></div>
 <div class="yzone" data-zone="-1"></div></section>`
-  main.innerHTML = `<div class="ycrumb">${back} ${icon('chevron-right')} ${types[board.type]}</div>
+  main.innerHTML = `<div class="ycrumb">${data.guest ? 'Гостевой режим · Файлы остаются на устройстве. Очистка данных сайта удалит черновик.' : back + icon('chevron-right') + types[board.type]}</div>
 <div class="yflex"><div class="ytitle"><h2>${esc(board.name)}</h2>${tool('rename', 'edit', 'Изменить название')}</div>
 <div class="ygroup tools">${tool('undo', 'circle-spinning-counter-clockwise', 'Отменить (Ctrl+Z)')}${tool('redo', 'circle-spinning-clockwise', 'Повторить (Ctrl+Y)')}
-${btn('auto', 'По оценкам', 'wand')}${btn('png', 'PNG', 'download')}${btn('share', 'Поделиться', 'link', 'yb yac')}${tool('settings', 'settings', 'Настройки доски')}</div></div>
-<div class="yflex yinfo"><div class="ygroup yminor"><button class="yaccess" data-action="access" title="Управление доступом">${icon(shared ? 'link' : 'padlock')}${shared ? 'Снимки по ссылке (' + shared + ')' : 'Только я'}${icon('chevron-down')}</button><span>· Распределено ${zones.size} из ${zones.size + pool().length}</span></div>
+${data.guest ? '' : btn('auto', 'По оценкам', 'wand')}${btn('png', 'PNG', 'download')}${data.guest ? '' : btn('share', 'Поделиться', 'link', 'yb yac')}${tool('settings', 'settings', 'Настройки доски')}</div></div>
+<div class="yflex yinfo"><div class="ygroup yminor">${data.guest ? '' : `<button class="yaccess" data-action="access" title="Управление доступом">${icon(shared ? 'link' : 'padlock')}${shared ? 'Доступ по ссылке (' + shared + ')' : 'Только я'}${icon('chevron-down')}</button> ·`}<span>Распределено ${zones.size} из ${zones.size + pool().length}</span></div>
 <button class="yminor" id="tier-save" data-action="sync" aria-live="polite"></button></div>
 <div class="${side && !hidden ? 'yright' : 'ybelow'}"><div>${boardHTML(d)}
-<div class="yflex yadd">${btn('add', 'Добавить тир', 'plus', 'yghost')}<div class="ygroup">${btn('ratings', d.ratings ? 'Скрыть оценки' : 'Показать оценки', 'star', 'yghost')}
+<div class="yflex yadd">${btn('add', 'Добавить тир', 'plus', 'yghost')}<div class="ygroup">${data.guest ? '' : btn('ratings', d.ratings ? 'Скрыть оценки' : 'Показать оценки', 'star', 'yghost')}
 ${btn('collapse', hidden ? 'Показать библиотеку' : 'Скрыть библиотеку', hidden ? 'eye' : 'eye-closed', 'yghost')}</div></div></div>${hidden ? '' : tray}</div>`
   if (!hidden) {
     $('#tray-tab').onchange = (e) => {
@@ -199,11 +202,36 @@ function choose(key) {
   pop(
     'Выбрать тир',
     detail(c) +
+      (!data.guest && key.startsWith('i') && !c.status
+        ? btn('track', 'Добавить в библиотеку', 'plus')
+        : '') +
       `<div class="ygroup">${controls}</div>
 ${list ? `<div class="yfoot">${tool('left', 'chevron-left', 'Левее', at === 0)}${tool('right', 'chevron-right', 'Правее', at === list.length - 1)}</div>` : ''}
 <div class="yfoot">${used ? btn('remove', 'Убрать с доски', '', 'yremove') : ''}${z != null || !used ? btn('pool', 'Без тира') : ''}
-${key.startsWith('a') ? `<a class="yb" href="${esc(c.image)}?full=1" download="card-${key}.webp">${icon('download')}Скачать WebP</a>` + btn('edit', 'Изменить', 'edit') : ''}</div>`,
+${!data.guest && c.source === 'upload' ? `<a class="yb" href="${esc(c.image)}?full=1" download="card-${key}.webp">${icon('download')}Скачать WebP</a>` + btn('edit', 'Изменить', 'edit') : ''}</div>`,
     async (a, n) => {
+      if (a === 'track') {
+        await flush()
+        pop(
+          'Добавить в библиотеку',
+          detail(c) +
+            `<label>Статус<select name="status">${options(statuses, 'Planning')}</select></label>
+          <label>Оценка<input class="threshold" name="score" type="number" min="0" max="10" step="0.1" placeholder="0–10"></label>
+          <p>Появится запись в Yamtrack. Позиция карточки в тир-листе сохранится.</p>${ok('Добавить', btn('close', 'Отмена', '', 'yghost'))}`,
+          async (_, v, b, f) => {
+            const result = await request(board.id + '/track/', {
+              key,
+              status: f.elements.status.value,
+              score: f.elements.score.value,
+            })
+            Object.assign(c, result)
+            close()
+            draw()
+            notify('Добавлено в библиотеку')
+          },
+        )
+        return
+      }
       if (a === 'edit') {
         await flush()
         await editUpload(c, draw)
@@ -321,20 +349,31 @@ function settings() {
 <label>Пропорции<select name="ratio">${options({ portrait: '2:3 · Постер', square: '1:1 · Квадрат', wide: '16:9 · Кадр' }, d.ratio)}</select></label>
 <label>Изображения<select name="fit">${options({ cover: 'Заполнить', contain: 'Вписать' }, d.fit)}</select></label>
 <label>Размер<input type="range" min="44" max="124" name="size" value="${size}"></label>
+<label>Оформление PNG<select name="pngTheme">${options({ dark: 'Тёмное', light: 'Светлое', transparent: 'Без фона' }, storage.read('pngTheme') || 'dark')}</select></label>
+<label><input name="pngTitle" type="checkbox" ${storage.read('pngTitle') ? 'checked' : ''}>Название доски в PNG</label>
 <label>Ширина PNG<select name="pngWidth">${options(widths, pngWidth())}</select></label>
 <p>Для очень длинных досок ширина уменьшится автоматически, чтобы поместились все ряды.</p>
 ${ok('Сохранить', btn('delete', 'Удалить доску', 'trashcan', 'yremove'))}`,
     async (a, n, b, f) => {
       if (a === 'delete') {
-        if (!confirm('Удалить доску и отозвать все её ссылки? Ваши загрузки сохранятся.')) return
+        if (
+          !confirm(
+            data.guest
+              ? 'Удалить черновик и его изображения из этого браузера?'
+              : 'Удалить доску и отозвать все её ссылки? Ваши загрузки сохранятся.',
+          )
+        )
+          return
         await flush()
         await request(board.id + '/delete/', { revision: board.revision })
-        location.replace(data.base)
+        location.replace(data.guest ? location.href : data.base)
         return
       }
       size = Number(f.elements.size.value)
       storage.write('size', size)
       storage.write('pngWidth', Number(f.elements.pngWidth.value))
+      storage.write('pngTheme', f.elements.pngTheme.value)
+      storage.write('pngTitle', f.elements.pngTitle.checked)
       const right = f.elements.position.value === 'right'
       if (right !== side) hidden = false
       side = right
@@ -452,11 +491,13 @@ async function actions(a, n, button) {
     case 'sync':
       if (conflict())
         pop(
-          'Другая версия на сервере',
-          '<p>В другой вкладке доску уже изменили. Сохраните местные правки отдельной доской, чтобы оставить обе версии.</p>' +
-            btn('fork', 'Сохранить отдельной доской', 'plus', 'yb yac') +
+          data.guest ? 'Другая вкладка изменила черновик' : 'Другая версия на сервере',
+          (data.guest
+            ? '<p>Скачайте текущую раскладку в PNG перед перезагрузкой.</p>'
+            : '<p>В другой вкладке доску уже изменили. Сохраните местные правки отдельной доской, чтобы оставить обе версии.</p>' +
+              btn('fork', 'Сохранить отдельной доской', 'plus', 'yb yac')) +
             btn('export', 'Скачать PNG', 'download') +
-            btn('reload', 'Загрузить серверную версию'),
+            btn('reload', data.guest ? 'Загрузить последнюю версию' : 'Загрузить серверную версию'),
           async (v) => {
             if (v === 'fork') await recoverCopy()
             else if (v === 'export') await download(board)
@@ -474,7 +515,7 @@ export function start() {
   begin(draw)
   onAction(main, actions)
   initUploads(place)
-  initSearch(choose, place, zonesFor)
+  if (!data.guest) initSearch(choose, place, zonesFor)
   function zonesFor(k) {
     return board.layout.rows[zones.get(k)]?.name
   }

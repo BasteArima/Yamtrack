@@ -173,7 +173,10 @@ function createForm(params) {
   }
 }
 const params = new URLSearchParams(location.search)
-if (data.shared) (await import('./sharing.js')).readOnly()
+if (data.guest) {
+  await (await import('./guest.js')).initialize()
+  ;(await import('./editor.js')).start()
+} else if (data.shared) (await import('./sharing.js')).readOnly()
 else if (data.board) (await import('./editor.js')).start()
 else if (params.has('new')) createForm(params)
 else gallery()

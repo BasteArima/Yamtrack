@@ -15,11 +15,13 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from app import config
-from app.models import Item, Sources
+from app.forms import get_form_class
+from app.models import Item, Sources, Status
 from app.providers import services
 
 from . import assets, boards, sharing
 from .boards import check, text
+from .limits import limited
 from .models import Picture, Snapshot, TierAsset, TierList
 
 SALT = "tierlists.search"
@@ -31,6 +33,7 @@ def api(view):
 
     @never_cache
     @require_POST
+    @limited
     @wraps(view)
     def command(request, **kwargs):
         try:
@@ -46,7 +49,7 @@ def api(view):
             )
         except ValidationError as exc:
             return JsonResponse({"error": exc.messages[0]}, status=400)
-        except (ValueError, signing.BadSignature):
+        except (ValueError, signing.BadSignature, RecursionError):
             return JsonResponse(
                 {"error": "Обновите данные и повторите действие."}, status=400
             )
@@ -93,7 +96,17 @@ def page(request, initial):
     initial.update(
         user=request.user.pk, base=reverse("tierlists:home"), types=boards.KINDS
     )
-    modules = ("draft", "editor", "png", "search", "sharing", "ui", "uploads")
+    modules = (
+        "archive",
+        "draft",
+        "editor",
+        "guest",
+        "png",
+        "search",
+        "sharing",
+        "ui",
+        "uploads",
+    )
     return render(
         request, "tierlists/index.html", {"initial": initial, "modules": modules}
     )
@@ -101,10 +114,20 @@ def page(request, initial):
 
 @never_cache
 @require_GET
+@limited
 def home(request):
     """Full gallery and creation form."""
     custom = boards.lists_for(request.user).values("id", "name")
     return page(request, {**gallery(request.user), "sources": list(custom)})
+
+
+@login_not_required
+@never_cache
+@require_GET
+@limited
+def guest(request):
+    """Only serve the editor shell. Guest files never need a server endpoint."""
+    return page(request, {"guest": True, "links": []})
 
 
 def share_summary(snapshot):
@@ -115,11 +138,13 @@ def share_summary(snapshot):
         "url": reverse("tierlists:shared", args=[snapshot.token]),
         "token": str(snapshot.token),
         "bundle": snapshot.payload["bundle"],
+        "created": snapshot.created,
     }
 
 
 @never_cache
 @require_GET
+@limited
 def edit(request, pk):
     """Retrieve a private draft and owned sources."""
     board = get_object_or_404(TierList, owner=request.user, pk=pk)
@@ -133,6 +158,7 @@ def edit(request, pk):
 
 @never_cache
 @require_GET
+@limited
 def refresh(request, pk):
     """Refresh suggestions without modifying the current board."""
     board = get_object_or_404(TierList, owner=request.user, pk=pk)
@@ -179,6 +205,7 @@ def upload(request, data, pk=None):
 
 @never_cache
 @require_GET
+@limited
 def dependencies(request, pk):
     """List only the owner's affected drafts before editing a shared asset."""
     asset = get_object_or_404(TierAsset, owner=request.user, pk=pk)
@@ -209,6 +236,7 @@ def image_response(queryset, request):
 
 @never_cache
 @require_GET
+@limited
 def export(request):
     """Download a private selection without creating a share token."""
     try:
@@ -228,6 +256,7 @@ def export(request):
 
 @never_cache
 @require_GET
+@limited
 def picture(request, pk):
     """Scope thumbnail and full-size requests to the asset owner."""
     return image_response(
@@ -237,6 +266,7 @@ def picture(request, pk):
 
 @never_cache
 @require_GET
+@limited
 def search(request):
     """Sign genuine provider results, never let a client set arbitrary Item URLs."""
     kind = request.GET.get("type")
@@ -293,6 +323,37 @@ def pick(request, data, pk):
 
 
 @api
+@transaction.atomic
+def track(request, data, pk):
+    """Start tracking only on explicit request. Never change existing entries."""
+    key = text(data.get("key"), 18)
+    check(boards.KEY.fullmatch(key) and key.startswith("i"))
+    board = TierList.objects.get(owner=request.user, pk=pk)
+    item = board.items.select_for_update().get(pk=int(key[1:]))
+    check(item.media_type in boards.KINDS)
+    form_class = get_form_class(item.media_type)
+    model = form_class._meta.model
+    if model.objects.filter(user=request.user, item=item).exists():
+        message = "Уже в библиотеке. Обновите страницу для получения текущей оценки."
+        raise ValidationError(message)
+    check(data.get("status") in Status.values)
+    fields = {
+        "media_id": item.media_id,
+        "media_type": item.media_type,
+        "source": item.source,
+        "season_number": item.season_number,
+        "progress": "0",
+        "score": text(data.get("score", ""), 5),
+        "status": data["status"],
+    }
+    form = form_class(fields, instance=model(user=request.user, item=item))
+    if not form.is_valid():
+        raise ValidationError(next(iter(form.errors.values()))[0])
+    entry = form.save()
+    return {"status": entry.status, "score": entry.score}
+
+
+@api
 def share(request, data, pk):
     """Publish a version or a reusable set, with explicit import permission."""
     return share_summary(sharing.publish(request.user, pk, data))
@@ -308,6 +369,7 @@ def revoke(request, _data, token):
 @login_not_required
 @never_cache
 @require_GET
+@limited
 def shared(request, token):
     """Render a read-only link without disclosing the owner's private catalogue."""
     snapshot = get_object_or_404(Snapshot, token=token)
@@ -327,6 +389,7 @@ def shared(request, token):
 @login_not_required
 @never_cache
 @require_GET
+@limited
 def shared_picture(request, token, pk):
     """Authorize only the images in this frozen snapshot."""
     return image_response(Picture.objects.filter(snapshot__token=token, pk=pk), request)

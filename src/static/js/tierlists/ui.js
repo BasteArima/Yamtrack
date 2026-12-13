@@ -67,7 +67,10 @@ export function safeUrl(url) {
   if (!url) return ''
   try {
     const u = new URL(url, location.href)
-    return ['http:', 'https:'].includes(u.protocol) ? u.href : ''
+    return ['http:', 'https:'].includes(u.protocol) ||
+      (data.guest && u.protocol === 'blob:' && u.origin === location.origin)
+      ? u.href
+      : ''
   } catch {
     return ''
   }
@@ -98,6 +101,7 @@ export function notify(msg, delay = 4100) {
   timer = setTimeout(() => (box.hidden = true), delay)
 }
 export async function request(path, body, signal) {
+  if (data.guest) return (await import('./guest.js')).localRequest(path, body)
   const init = { signal, headers: { Accept: 'application/json' }, cache: 'no-store' }
   if (body !== undefined) {
     init.method = 'POST'

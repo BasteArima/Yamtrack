@@ -19,7 +19,12 @@
 {% endblock sidebar_logout %}
 
 {% block search_bar %}
-  {% if initial.shared %}
+  {% if initial.guest %}
+    <strong>Гостевой тир-лист</strong>
+    {% if not request.user.is_authenticated %}
+      <a class="px-4" href="{% url 'account_login' %}">{% trans "Sign In" %}</a>
+    {% endif %}
+  {% elif initial.shared %}
     <strong>{{ initial.shared.name|truncatechars:50 }}</strong>
     {% if not request.user.is_authenticated %}
       <a class="px-4"
@@ -48,6 +53,7 @@
     <div id="tier-notice" role="status" hidden></div>
     <div hidden>
       {% csrf_token %}
+      <input id="tier-archive" type="file" accept=".zip,application/zip">
       <input id="tier-files"
              type="file"
              accept="image/png,image/jpeg,image/webp"

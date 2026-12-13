@@ -7,6 +7,7 @@ from django.urls import reverse
 from app.models import Item, Sources
 
 from .boards import asset_data, check, clean_layout, item_data, keys, references, text
+from .limits import MAX_ASSETS, MAX_IMPORT, MAX_SHARED, check_storage, reserve
 from .models import Snapshot, TierAsset, TierList
 
 
@@ -34,6 +35,10 @@ def publish(user, pk, data):
     if not ranked:
         message = "Выберите хотя бы одну карточку."
         raise ValidationError(message)
+    if len(ranked) > MAX_SHARED:
+        message = f"Одна ссылка может содержать до {MAX_SHARED} карточек."
+        raise ValidationError(message)
+    reserve(user, Snapshot)
     asset_ids = [int(k[1:]) for k in ranked if k.startswith("a")]
     assets = TierAsset.objects.filter(owner=user, pk__in=asset_ids)
     cards = {}
@@ -93,13 +98,15 @@ def copy_asset(user, card):
     return f"a{asset.pk}"
 
 
-@transaction.atomic
-def import_cards(user, token, data):
-    """Copy an allowed selection into a private, independently editable board."""
-    snapshot = Snapshot.objects.select_for_update().get(token=token, can_copy=True)
-    source = snapshot.payload
-    selected = keys(data.get("keys"))
-    check(selected and all(k in source["cards"] for k in selected))
+def resolve_selection(user, data, selected, source):
+    """Enforce import limits and map copied uploads to their new keys."""
+    if len(selected) > MAX_IMPORT:
+        message = f"Выберите до {MAX_IMPORT} карточек за один раз."
+        raise ValidationError(message)
+    if not data.get("target"):
+        reserve(user, TierList)
+    if any(k.startswith("a") for k in selected):
+        reserve(user, TierAsset)
     mapped = {}
     for key in selected:
         card = source["cards"][key]
@@ -108,6 +115,22 @@ def import_cards(user, token, data):
         else:
             check(card["source"] != Sources.MANUAL)
             mapped[key] = key
+    if any(k.startswith("a") for k in selected):
+        check_storage(user)
+    if TierAsset.objects.filter(owner=user).count() > MAX_ASSETS:
+        message = f"Лимит личной коллекции — {MAX_ASSETS} карточек."
+        raise ValidationError(message)
+    return mapped
+
+
+@transaction.atomic
+def import_cards(user, token, data):
+    """Copy an allowed selection into a private, independently editable board."""
+    snapshot = Snapshot.objects.select_for_update().get(token=token, can_copy=True)
+    source = snapshot.payload
+    selected = keys(data.get("keys"))
+    check(selected and all(k in source["cards"] for k in selected))
+    mapped = resolve_selection(user, data, selected, source)
     target = data.get("target")
     if target == "assets":
         check(all(k.startswith("a") for k in selected))

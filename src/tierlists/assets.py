@@ -14,6 +14,7 @@ from django.utils.text import slugify
 from PIL import Image, ImageOps
 
 from .boards import KINDS, check, text
+from .limits import check_storage, reserve
 from .models import Picture, TierAsset, release_pictures
 
 MAX_BYTES = 10 * 1024 * 1024
@@ -75,6 +76,13 @@ def store_picture(upload):
     if not upload or upload.size > MAX_BYTES:
         message = "Выберите изображение до 10 МБ."
         raise ValidationError(message)
+    # A card exported by Yamtrack is already normalized. Reusing the exact
+    # bytes avoids recompression and makes re-import idempotent.
+    digest = hashlib.sha256(upload.read()).hexdigest()
+    upload.seek(0)
+    known = Picture.objects.only("pk").filter(digest=digest).first()
+    if known:
+        return known
     try:
         with Image.open(upload, formats=["PNG", "JPEG", "WEBP"]) as image:
             if image.width * image.height > MAX_PIXELS:
@@ -116,5 +124,23 @@ def edit_asset(user, fields, upload, pk=None):
     check(asset.kind in ["", *KINDS])
     if asset.link:
         URLValidator(schemes=["http", "https"])(asset.link)
+    if not pk and fields.get("imported") == "1":
+        existing = (
+            owned_assets(user)
+            .filter(
+                picture=asset.picture,
+                title=asset.title,
+                kind=asset.kind,
+                description=asset.description,
+                link=asset.link,
+            )
+            .first()
+        )
+        if existing:
+            return existing
+    if not pk:
+        reserve(user, TierAsset)
     asset.save()
+    if upload:
+        check_storage(user)
     return owned_assets(user).get(pk=asset.pk)

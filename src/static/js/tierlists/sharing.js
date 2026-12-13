@@ -69,7 +69,7 @@ function links() {
   return data.links
     .map(
       (link, n) =>
-        `<div class="shareLink"><a target="_blank" rel="noopener noreferrer" href="${esc(link.url)}">${esc(link.name)} ${icon('external-link')}<small>${link.bundle ? 'Набор' : 'Снимок'} · ${link.copy ? 'копирование разрешено' : 'просмотр'}</small></a>${tool('copy:' + n, 'copy', 'Копировать ссылку')}${tool('revoke:' + n, 'trashcan', 'Отозвать ссылку')}</div>`,
+        `<div class="shareLink"><a target="_blank" rel="noopener noreferrer" href="${esc(link.url)}">${esc(link.name)} ${icon('external-link')}<small>${link.bundle ? 'Набор' : 'Версия'} · ${new Date(link.created).toLocaleString('ru', { dateStyle: 'short', timeStyle: 'short' })} · ${link.copy ? 'копирование разрешено' : 'просмотр'}</small></a>${tool('copy:' + n, 'copy', 'Копировать ссылку')}${tool('revoke:' + n, 'trashcan', 'Отозвать ссылку')}</div>`,
     )
     .join('')
 }
@@ -79,13 +79,13 @@ export function sharing(board, draw) {
   const missing = ranked.filter((k) => !cards.get(k)?.title).length
   pop(
     'Доступ к тир-листу',
-    `<p>Черновик виден только вам. По ссылке любой человек сможет открыть снимок доски без входа в Yamtrack.</p>
+    `<p>Черновик виден только вам. Каждая ссылка открывает версию доски на момент создания ссылки. Смотреть её можно без входа в Yamtrack. Чтобы показать новые правки, создайте новую ссылку.</p>
 <p>На снимке видны расстановка, обложки, названия, описания и ссылки карточек. Оценки, статусы, карточки без тира и будущие правки останутся скрытыми.</p>
 ${missing ? `<p>Без названия · ${missing}. Можно поделиться как есть.</p>` : ''}
 <label><input name="copy" type="checkbox">Разрешить сохранить свою версию</label>
 <p>Для копирования нужен аккаунт. После отзыва ссылки сохранённые копии останутся у получателей.</p>
 <div class="ygroup">${btn('snapshot', 'Создать ссылку', 'link', 'yb yac')}${uploads.length ? btn('bundle', 'Набор карточек', 'image') : ''}</div>
-${data.links.length ? '<hr><b>Действующие ссылки</b>' + links() : ''}`,
+${data.links.length ? '<hr><b>Действующие ссылки</b>' + links() : ''}<hr><a class="detailLink" href="${esc(data.base)}guest/" target="_blank" rel="noopener">Пустой редактор для гостей ↗</a><p>Друзья могут собрать свой тир-лист без регистрации. Изображения останутся в их браузере.</p>`,
     async (a, n, b, f) => {
       if (a === 'bundle') {
         pop(

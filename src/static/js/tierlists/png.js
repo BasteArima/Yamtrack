@@ -74,7 +74,9 @@ export async function download(board) {
   const w = (width - left - gap * (cols + 1)) / cols,
     h = Math.round(w / ratios[ratio])
   const heights = rows.map((r) => Math.max(1, Math.ceil(r.ids.length / cols)) * (h + gap) + gap)
-  const height = heights.reduce((s, n) => s + n + 2, -2)
+  const titleHeight = storage.read('pngTitle') ? 102 : 0
+  const theme = storage.read('pngTheme') || 'dark'
+  const height = heights.reduce((s, n) => s + n + 2, -2) + titleHeight
   const scale = Math.min(pngWidth() / width, 15500 / height, Math.sqrt(23500000 / (height * width)))
   if (scale < 0.15) throw Error('Доска слишком длинная для одного PNG. Разделите её на несколько досок.')
   const canvas = document.createElement('canvas')
@@ -86,14 +88,28 @@ export async function download(board) {
   ctx.scale(scale, scale)
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillStyle = '#353b42'
-  ctx.fillRect(0, 0, width, height)
+  if (theme !== 'transparent') {
+    ctx.fillStyle = theme === 'light' ? '#cdd4df' : '#353b42'
+    ctx.fillRect(0, 0, width, height)
+  }
+  if (titleHeight) {
+    ctx.font = 'bold 46px sans-serif'
+    ctx.fillStyle = theme === 'dark' ? '#fff' : '#20252c'
+    if (theme === 'transparent') {
+      ctx.strokeStyle = '#fff'
+      ctx.lineWidth = 6
+      ctx.strokeText(board.name, width / 2, titleHeight / 2, width - 60)
+    }
+    ctx.fillText(board.name, width / 2, titleHeight / 2, width - 60)
+  }
   const queue = [],
     failed = []
-  let y = 0
+  let y = titleHeight
   rows.forEach((row, i) => {
-    ctx.fillStyle = '#1a1d20'
-    ctx.fillRect(0, y, width, heights[i])
+    if (theme !== 'transparent') {
+      ctx.fillStyle = theme === 'light' ? '#f8fafc' : '#1a1d20'
+      ctx.fillRect(0, y, width, heights[i])
+    }
     label(ctx, row, left, y, heights[i])
     row.ids.forEach((k, j) =>
       queue.push({

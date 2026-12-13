@@ -74,6 +74,70 @@ class TierListTests(TestCase):
         self.assertEqual(result.status_code, 200)
         return result.json()
 
+    def test_guest(self):
+        """Guests receive an empty shell and cannot upload or create server data."""
+        page = self.guest.get("/tiers/guest/")
+        self.assertTrue(page.context["initial"]["guest"])
+        self.assertNotIn("cards", page.context["initial"])
+        self.assertNotIn("board", page.context["initial"])
+        self.assertEqual(self.guest.post("/tiers/guest/").status_code, 405)
+        self.assertEqual(
+            self.guest.post("/tiers/assets/", {"image": upload_file()}).status_code, 302
+        )
+        self.assertFalse(TierAsset.objects.exists())
+
+    @patch("tierlists.limits.MAX_STORAGE", 1)
+    def test_storage_limit(self):
+        """Rollback the image as well as the asset when a quota is exceeded."""
+        self.assertEqual(
+            self.client.post("/tiers/assets/", {"image": upload_file()}).status_code,
+            400,
+        )
+        self.assertFalse(Picture.objects.exists())
+        self.assertFalse(TierAsset.objects.exists())
+
+    @patch("tierlists.limits.MAX_ASSETS", 1)
+    def test_capacity(self):
+        """Re-importing the same WebP does not use another slot."""
+        original = self.upload()
+        image = self.client.get(original["image"] + "?full=1").content
+        data = {"image": SimpleUploadedFile("export.webp", image), "imported": "1"}
+        self.assertEqual(
+            self.client.post("/tiers/assets/", data).json()["key"], original["key"]
+        )
+        result = self.client.post("/tiers/assets/", {"image": upload_file("blue")})
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(Picture.objects.count(), 1)
+
+    @patch.dict("tierlists.limits.BUDGETS", {"export": 0})
+    def test_rate_limit(self):
+        """An exceeded budget returns a retry hint."""
+        with (
+            patch("tierlists.limits.cache.add", return_value=False),
+            patch("tierlists.limits.cache.incr", return_value=2),
+        ):
+            response = self.client.get("/tiers/assets/export/")
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("Retry-After", response)
+
+    @patch("app.models.Item.fetch_releases")
+    def test_explicit_tracking(self, _fetch):
+        """An explicit command adds one entry and does not overwrite prior scores."""
+        another = Item.objects.create(
+            media_id="400", source="igdb", media_type="game", title="Game"
+        )
+        endpoint = self.url + "track/"
+        fields = {"key": f"i{another.pk}", "status": "Planning", "score": "8.5"}
+        self.assertEqual(self.post(endpoint, fields).status_code, 404)
+        self.board.items.add(another)
+        self.assertEqual(self.post(endpoint, fields, other=True).status_code, 404)
+        self.assertEqual(
+            self.post(endpoint, {**fields, "score": "12"}).status_code, 400
+        )
+        self.assertEqual(self.post(endpoint, fields).status_code, 200)
+        self.assertEqual(self.post(endpoint, {**fields, "score": "7"}).status_code, 400)
+        self.assertEqual(Game.objects.get(item=another).score, 8.5)
+
     def test_owner_only(self):
         """Draft URLs and commands don't grant access by id."""
         for url in (self.url, self.url + "library/"):

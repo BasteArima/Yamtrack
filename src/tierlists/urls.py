@@ -5,6 +5,7 @@ from . import views
 app_name = "tierlists"
 urlpatterns = [
     path("", views.home, name="home"),
+    path("guest/", views.guest, name="guest"),
     path("new/", views.create, name="create"),
     path("search/", views.search, name="search"),
     path("assets/", views.upload, name="upload"),
@@ -18,6 +19,7 @@ urlpatterns = [
     path("<int:pk>/save/", views.save, name="save"),
     path("<int:pk>/fork/", views.fork, name="fork"),
     path("<int:pk>/pick/", views.pick, name="pick"),
+    path("<int:pk>/track/", views.track, name="track"),
     path("<int:pk>/delete/", views.delete, name="delete"),
     path("<int:pk>/share/", views.share, name="share"),
     path("s/<uuid:token>/", views.shared, name="shared"),

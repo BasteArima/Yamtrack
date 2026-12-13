@@ -13,6 +13,7 @@ from django.utils.text import slugify
 from app.models import Item, MediaTypes, Status
 from lists.models import CustomList
 
+from .limits import reserve
 from .models import TierAsset, TierList
 
 KINDS = [v for v in MediaTypes.values if v != MediaTypes.EPISODE]
@@ -223,6 +224,7 @@ def create(user, data):
     check(data.get("type") in TYPES)
     doc = clean_layout(data.get("layout"))
     check(not references(doc))
+    reserve(user, TierList)
     board = TierList.objects.create(
         owner=user,
         kind=data["type"],
@@ -242,6 +244,7 @@ def fork(user, pk, data):
     source = TierList.objects.select_for_update().get(owner=user, pk=pk)
     doc = clean_layout(data.get("layout"))
     title = text(data.get("name"), 100, required=True)
+    reserve(user, TierList)
     board = TierList.objects.create(
         owner=user, kind=source.kind, title=f"{title[:92]} · копия", layout=doc
     )

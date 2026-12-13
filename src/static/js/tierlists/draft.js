@@ -7,7 +7,7 @@ let changes = 0,
   pending,
   timer,
   blocked = false,
-  message = 'Сохранено'
+  message = data.guest ? 'Только в этом браузере' : 'Сохранено'
 let past = [],
   future = []
 let render
@@ -26,6 +26,7 @@ export function syncStatus() {
   $('[data-action="redo"]').disabled = !future.length
 }
 function preserve() {
+  if (data.guest) return false
   return storage.write(pendingKey, { revision: board.revision, ...snapshot() })
 }
 function schedule() {
@@ -67,7 +68,7 @@ export async function flush() {
       if (changes === seq) {
         const local = storage.read(pendingKey)
         if (!local || local.revision === board.revision - 1) storage.write(pendingKey, null)
-        status('Сохранено')
+        status(data.guest ? 'Сохранено в браузере' : 'Сохранено')
       } else preserve()
     })
     .catch((e) => {
@@ -87,7 +88,7 @@ export async function flush() {
   if (changes !== synced) return flush()
 }
 export async function refresh() {
-  if (blocked || pending || changes !== synced) return
+  if (data.guest || blocked || pending || changes !== synced) return
   const before = board.revision
   const fresh = await request(board.id + '/library/')
   if (before !== board.revision || pending || changes !== synced) return
@@ -122,7 +123,7 @@ export function discard(url) {
 }
 export function begin(draw) {
   render = draw
-  const draft = storage.read(pendingKey)
+  const draft = !data.guest && storage.read(pendingKey)
   if (draft?.layout) {
     // PostgreSQL JSONB does not preserve the insertion order of object keys.
     const normalize = (v) =>
