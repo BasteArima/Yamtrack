@@ -11,6 +11,7 @@ import {
   options,
   request,
   search,
+  scoreText,
   statuses,
   tool,
   types,
@@ -54,7 +55,7 @@ export function initSearch(choose, place, zone) {
                     c.source !== 'upload' ? c.source.toUpperCase() : '',
                     c.year,
                     statuses[c.status],
-                    c.score != null ? '★ ' + Number(c.score) : '',
+                    c.score != null ? '★ ' + scoreText(c.score) : '',
                     zone(c.key) ? 'Тир ' + zone(c.key) : '',
                   ].filter(Boolean)
                   return `<section class="yhit"><button data-action="choose:${i}">${image(c)}<span>${esc(caption(c))}<small>${esc(meta.join(' · '))}</small></span></button>${zone(c.key) ? tool('choose:' + i, 'chevron-right', 'Изменить тир') : tool('quick:' + i, 'plus', 'Добавить без тира')}</section>`

@@ -8,6 +8,7 @@ urlpatterns = [
     path("new/", views.create, name="create"),
     path("search/", views.search, name="search"),
     path("assets/", views.upload, name="upload"),
+    path("assets/export/", views.export, name="export"),
     path("assets/<int:pk>/", views.upload, name="asset"),
     path("assets/<int:pk>/remove/", views.remove_asset, name="remove_asset"),
     path("assets/<int:pk>/image/", views.picture, name="picture"),

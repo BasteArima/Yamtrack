@@ -1,7 +1,9 @@
 """Integration checks for board integrity, access and portability."""
 
+import json
 from io import BytesIO
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -163,6 +165,35 @@ class TierListTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(self.post(path + "remove/", {}).status_code, 200)
         self.assertFalse(Picture.objects.exists())
+
+    def test_private_export(self):
+        """Only selected images leave the account, without sharing or tracking."""
+        first = self.upload()
+        second = self.client.post(
+            "/tiers/assets/",
+            {"image": upload_file("blue"), "title": "../Игра", "description": "Текст"},
+        ).json()
+        url = reverse("tierlists:export")
+        query = {"card": [second["key"], first["key"]]}
+        self.assertEqual(self.guest.get(url, query).status_code, 302)
+        self.assertEqual(self.other.get(url, query).status_code, 400)
+        for invalid in ([], [first["key"]] * 2, [self.key], ["a1/.."]):
+            self.assertEqual(self.client.get(url, {"card": invalid}).status_code, 400)
+        response = self.client.get(url, query)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response["Content-Type"], "application/zip")
+        with ZipFile(BytesIO(b"".join(response.streaming_content))) as archive:
+            self.assertEqual(
+                archive.namelist(), ["001-игра.webp", "002-card.webp", "cards.json"]
+            )
+            metadata = json.loads(archive.read("cards.json"))
+            self.assertEqual(metadata[0]["description"], "Текст")
+            self.assertEqual(metadata[1]["title"], "")
+            self.assertEqual(
+                archive.read("001-игра.webp"),
+                self.client.get(second["image"] + "?full=1").content,
+            )
+        self.assertFalse(Snapshot.objects.exists())
 
     def test_share_and_revoke(self):
         """Only selected snapshot data and pictures are visible after publishing."""

@@ -22,6 +22,7 @@ import {
   pop,
   ratios,
   request,
+  scoreText,
   selected,
   storage,
   tool,
@@ -40,7 +41,7 @@ import {
   undo,
 } from './draft.js'
 import { download, pngWidth, widths } from './png.js'
-import { sharing } from './sharing.js'
+import { exportUploads, sharing } from './sharing.js'
 import { initUploads, uploadForm, editUpload } from './uploads.js'
 import { initSearch } from './search.js'
 
@@ -62,9 +63,9 @@ const colorText = (color) => {
 export function poster(key, ratings = false, drag = true) {
   const c = cards.get(key)
   const label = c
-    ? caption(c) + (ratings && c.score != null ? ' · ' + Number(c.score) + '/10' : '')
+    ? caption(c) + (ratings && c.score != null ? ' · ' + scoreText(c.score) + '/10' : '')
     : 'Карточка недоступна'
-  return `<button type="button" class="yposter" draggable="${drag}" data-action="card:${key}" data-key="${key}" aria-label="${esc(label)}" title="${esc(label)}">${image(c)}${ratings && c?.score != null ? `<span class="yrate">${Number(c.score)}</span>` : ''}</button>`
+  return `<button type="button" class="yposter" draggable="${drag}" data-action="card:${key}" data-key="${key}" aria-label="${esc(label)}" title="${esc(label)}">${image(c)}${ratings && c?.score != null ? `<span class="yrate">${scoreText(c.score)}</span>` : ''}</button>`
 }
 export function boardHTML(layout, readonly = false) {
   return `<div class="yboard ${readonly ? 'readBoard' : ''}">${layout.rows
@@ -108,9 +109,10 @@ function trayCards() {
     found.sort((a, b) => String(c(b).date || '').localeCompare(String(c(a).date || '')))
   return found
 }
+const sources = { pool: 'Без тира', library: 'Моя библиотека', uploads: 'Мои загрузки' }
 function drawTray() {
   const visible = trayCards()
-  $('#tray-count').textContent = visible.length
+  $('#tray-tab').selectedOptions[0].textContent = `${sources[tab]} (${visible.length})`
   $('.ytray .yzone').innerHTML =
     visible.map((k) => poster(k, board.layout.ratings)).join('') ||
     `<div class="yempty">${query ? 'Нет совпадений' : 'Перетащите сюда изображения или найдите тайтл в поиске'}</div>`
@@ -123,21 +125,23 @@ function draw() {
   main.style.setProperty('--cw', size + 'px')
   main.style.setProperty('--aspect', ratios[d.ratio])
   main.style.setProperty('--fit', d.fit)
-  const tray = `<section class="ytray">
-<div class="yflex"><div class="ygroup"><select aria-label="Источник обложек" id="tray-tab">${options({ pool: 'Без тира', library: 'Моя библиотека', uploads: 'Мои загрузки' }, tab)}</select><span id="tray-count" class="ycount"></span></div>
-<div class="ygroup">${btn('upload', 'Загрузить', 'upload')}${tool('filter', 'funnel', 'Статусы и обновление библиотеки')}${tool('sort', 'arrows-up-down', 'Сортировка')}</div></div>
-<input type="search" class="tray-search" aria-label="Фильтр обложек" placeholder="Поиск среди обложек…" value="${esc(query)}">
+  const hasUploads = [...cards.values()].some((c) => c.source === 'upload')
+  const shared = data.links.filter((link) => !link.bundle).length
+  const tray = `<section class="ytray" aria-label="Библиотека">
+<div class="tray-tools">
+<label class="tray-find">${icon('search')}<input type="search" class="tray-search" aria-label="Поиск в библиотеке" placeholder="Поиск в библиотеке…" value="${esc(query)}"></label>
+<select aria-label="Источник карточек" id="tray-tab">${options(sources, tab)}</select>
+<div class="tray-actions">${btn('upload', 'Загрузить', 'upload')}${hasUploads ? btn('export', 'Экспорт', 'download') : ''}${tool('filter', 'funnel', 'Статусы и обновление библиотеки')}${tool('sort', 'arrows-up-down', 'Сортировка')}</div></div>
 <div class="yzone" data-zone="-1"></div></section>`
   main.innerHTML = `<div class="ycrumb">${back} ${icon('chevron-right')} ${types[board.type]}</div>
 <div class="yflex"><div class="ytitle"><h2>${esc(board.name)}</h2>${tool('rename', 'edit', 'Изменить название')}</div>
 <div class="ygroup tools">${tool('undo', 'circle-spinning-counter-clockwise', 'Отменить (Ctrl+Z)')}${tool('redo', 'circle-spinning-clockwise', 'Повторить (Ctrl+Y)')}
-${tool('layout', 'sidebar', side ? 'Обложки снизу' : 'Библиотека справа')}
-${btn('auto', 'По оценкам', 'star')}${btn('png', 'PNG', 'download')}${btn('share', 'Поделиться', 'link', 'yb yac')}${tool('settings', 'settings', 'Настройки доски')}</div></div>
-<div class="yflex yinfo"><span class="yminor">${icon('padlock')}${data.links.length ? 'Черновик · ссылок: ' + data.links.length : 'Только я'} · Распределено ${zones.size} из ${zones.size + pool().length}</span>
+${btn('auto', 'По оценкам', 'wand')}${btn('png', 'PNG', 'download')}${btn('share', 'Поделиться', 'link', 'yb yac')}${tool('settings', 'settings', 'Настройки доски')}</div></div>
+<div class="yflex yinfo"><div class="ygroup yminor"><button class="yaccess" data-action="access" title="Управление доступом">${icon(shared ? 'link' : 'padlock')}${shared ? 'Снимки по ссылке (' + shared + ')' : 'Только я'}${icon('chevron-down')}</button><span>· Распределено ${zones.size} из ${zones.size + pool().length}</span></div>
 <button class="yminor" id="tier-save" data-action="sync" aria-live="polite"></button></div>
 <div class="${side && !hidden ? 'yright' : 'ybelow'}"><div>${boardHTML(d)}
-<div class="yflex yadd"><div class="ygroup">${btn('add', 'Добавить тир', 'plus', 'yghost')}${btn('ratings', d.ratings ? 'Скрыть оценки' : 'Показать оценки', 'star', 'yghost')}</div>
-${btn('collapse', hidden ? 'Показать обложки' : 'Скрыть обложки', hidden ? 'eye' : 'eye-closed', 'yghost')}</div></div>${hidden ? '' : tray}</div>`
+<div class="yflex yadd">${btn('add', 'Добавить тир', 'plus', 'yghost')}<div class="ygroup">${btn('ratings', d.ratings ? 'Скрыть оценки' : 'Показать оценки', 'star', 'yghost')}
+${btn('collapse', hidden ? 'Показать библиотеку' : 'Скрыть библиотеку', hidden ? 'eye' : 'eye-closed', 'yghost')}</div></div></div>${hidden ? '' : tray}</div>`
   if (!hidden) {
     $('#tray-tab').onchange = (e) => {
       tab = e.target.value
@@ -198,7 +202,7 @@ function choose(key) {
       `<div class="ygroup">${controls}</div>
 ${list ? `<div class="yfoot">${tool('left', 'chevron-left', 'Левее', at === 0)}${tool('right', 'chevron-right', 'Правее', at === list.length - 1)}</div>` : ''}
 <div class="yfoot">${used ? btn('remove', 'Убрать с доски', '', 'yremove') : ''}${z != null || !used ? btn('pool', 'Без тира') : ''}
-${key.startsWith('a') ? btn('edit', 'Изменить', 'edit') : ''}</div>`,
+${key.startsWith('a') ? `<a class="yb" href="${esc(c.image)}?full=1" download="card-${key}.webp">${icon('download')}Скачать WebP</a>` + btn('edit', 'Изменить', 'edit') : ''}</div>`,
     async (a, n) => {
       if (a === 'edit') {
         await flush()
@@ -220,28 +224,51 @@ ${key.startsWith('a') ? btn('edit', 'Изменить', 'edit') : ''}</div>`,
     },
   )
 }
-function editRow(index) {
+function editRow(index, inserting = false) {
   const rows = board.layout.rows,
-    r = rows[index]
+    r = inserting ? null : rows[index]
+  if (!r && rows.length === 32) throw Error('На доске уже 32 тира.')
   const color = r?.color || palette[rows.length % palette.length]
+  const swatches = palette
+    .map(
+      (c) =>
+        `<button type="button" class="yswatch small" aria-label="${c}" data-action="color:${c}" style="--clr:${c};color:${colorText(c)}">${icon('checkmark')}</button>`,
+    )
+    .join('')
   pop(
     r ? 'Изменить тир' : 'Добавить тир',
-    `<input type="text" name="label" aria-label="Название тира" placeholder="Название тира" maxlength="32" required autofocus value="${esc(r?.name)}">
-<div class="ygroup">${palette.map((c) => `<button type="button" class="yswatch small" aria-label="${c}" data-action="color:${c}" style="--clr:${c}"></button>`).join('')}<input type="color" name="shade" aria-label="Свой цвет" value="${color}"></div>
-${r ? `<div class="yfoot">${tool('up', 'chevron-up', 'Передвинуть выше', index === 0)}${tool('down', 'chevron-down', 'Передвинуть ниже', index === rows.length - 1)}</div>` : ''}
-${ok('Сохранить', r && rows.length > 1 ? btn('del', 'Удалить тир', '', 'yremove') : '')}`,
+    `<div class="row-title"><input type="text" name="label" aria-label="Название тира" placeholder="Название тира" maxlength="32" required autofocus value="${esc(r?.name)}">
+${r ? tool('up', 'chevron-up', 'Передвинуть выше', index === 0) + tool('down', 'chevron-down', 'Передвинуть ниже', index === rows.length - 1) : ''}</div>
+<div class="row-swatches">${swatches}</div>
+<label class="row-custom"><span class="color-wheel"></span>Свой цвет<input type="color" name="shade" aria-label="Свой цвет" value="${color}"><output></output><span class="color-preview"></span></label>
+${
+  r
+    ? `<div class="row-actions">${rows.length < 32 ? btn('above', 'Добавить выше', 'plus') + btn('below', 'Добавить ниже', 'plus') : ''}
+<button type="button" data-action="clear" class="yb" ${r.ids.length ? '' : 'disabled'}>Очистить тир (${r.ids.length})</button>
+${rows.length > 1 ? btn('del', 'Удалить тир', 'trashcan', 'yremove') : ''}</div>
+<p>При очистке или удалении карточки вернутся в «Без тира».</p>`
+    : ''
+}
+${ok(r ? 'Сохранить' : 'Добавить тир', btn('close', 'Отмена', '', 'yghost'))}`,
     (a, n, b, f) => {
       if (a === 'color') {
         f.elements.shade.value = n
+        updateColor()
+        return
+      }
+      if (a === 'above' || a === 'below') {
+        editRow(index + Number(a === 'below'), true)
         return
       }
       const name = f.elements.label.value.trim()
-      if (!name && a !== 'del') throw Error('Введите название тира')
+      if (!name && a !== 'del' && a !== 'clear') throw Error('Введите название тира')
       change((d) => {
-        if (a === 'del') {
-          d.added.unshift(...r.ids)
-          rows.splice(index, 1)
+        if (a === 'del' || a === 'clear') {
+          d.added.unshift(...r.ids.splice(0))
+          if (a === 'del') rows.splice(index, 1)
           tab = 'pool'
+          hidden = false
+          query = ''
           return
         }
         const entry = { name, color: f.elements.shade.value, ids: r?.ids || [] }
@@ -251,6 +278,17 @@ ${ok('Сохранить', r && rows.length > 1 ? btn('del', 'Удалить т�
       close()
     },
   )
+  const picker = $('input[name=shade]', dialog)
+  function updateColor() {
+    const color = picker.value
+    for (const swatch of dialog.querySelectorAll('.yswatch')) {
+      swatch.setAttribute('aria-pressed', String(swatch.dataset.action === 'color:' + color))
+    }
+    $('.row-custom output', dialog).value = color.toUpperCase()
+    $('.color-preview', dialog).style.backgroundColor = color
+  }
+  picker.oninput = updateColor
+  updateColor()
 }
 function automatic() {
   const rows = board.layout.rows
@@ -278,7 +316,9 @@ function settings() {
   const d = board.layout
   pop(
     'Настройки доски',
-    `<label>Пропорции<select name="ratio">${options({ portrait: '2:3 · Постер', square: '1:1 · Квадрат', wide: '16:9 · Кадр' }, d.ratio)}</select></label>
+    `<label>Библиотека<select name="position">${options({ bottom: 'Снизу', right: 'Справа' }, side ? 'right' : 'bottom')}</select></label>
+<p>На узких экранах библиотека всегда снизу.</p>
+<label>Пропорции<select name="ratio">${options({ portrait: '2:3 · Постер', square: '1:1 · Квадрат', wide: '16:9 · Кадр' }, d.ratio)}</select></label>
 <label>Изображения<select name="fit">${options({ cover: 'Заполнить', contain: 'Вписать' }, d.fit)}</select></label>
 <label>Размер<input type="range" min="44" max="124" name="size" value="${size}"></label>
 <label>Ширина PNG<select name="pngWidth">${options(widths, pngWidth())}</select></label>
@@ -295,10 +335,14 @@ ${ok('Сохранить', btn('delete', 'Удалить доску', 'trashcan'
       size = Number(f.elements.size.value)
       storage.write('size', size)
       storage.write('pngWidth', Number(f.elements.pngWidth.value))
-      change((doc) => {
-        doc.fit = f.elements.fit.value
-        doc.ratio = f.elements.ratio.value
-      })
+      const right = f.elements.position.value === 'right'
+      if (right !== side) hidden = false
+      side = right
+      storage.write('side', side)
+      const fit = f.elements.fit.value,
+        ratio = f.elements.ratio.value
+      if (d.fit !== fit || d.ratio !== ratio) change((doc) => Object.assign(doc, { fit, ratio }))
+      else draw()
       close()
     },
   )
@@ -329,12 +373,6 @@ async function actions(a, n, button) {
       break
     case 'redo':
       undo(true)
-      break
-    case 'layout':
-      side = !side
-      hidden = false
-      storage.write('side', side)
-      draw()
       break
     case 'collapse':
       hidden = !hidden
@@ -367,6 +405,10 @@ async function actions(a, n, button) {
     case 'upload':
       uploadForm(place)
       break
+    case 'export':
+      exportUploads()
+      break
+    case 'access':
     case 'share':
       await flush()
       sharing(board, draw)

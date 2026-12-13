@@ -8,7 +8,7 @@ from django.contrib.auth.decorators import login_not_required
 from django.core import signing
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
-from django.http import Http404, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -205,6 +205,25 @@ def image_response(queryset, request):
     if binary is None:
         raise Http404
     return HttpResponse(bytes(binary), content_type="image/webp")
+
+
+@never_cache
+@require_GET
+def export(request):
+    """Download a private selection without creating a share token."""
+    try:
+        keys = boards.keys(request.GET.getlist("card"))
+        archive = assets.export_cards(request.user, keys)
+    except ValidationError:
+        return JsonResponse(
+            {"error": "Выберите от 1 до 100 доступных карточек."}, status=400
+        )
+    return FileResponse(
+        archive,
+        as_attachment=True,
+        filename="yamtrack-cards.zip",
+        content_type="application/zip",
+    )
 
 
 @never_cache

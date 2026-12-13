@@ -29,8 +29,38 @@ function chooser(list, checked = true) {
   return `<label class="choose-all"><input type="checkbox" id="toggle-all" ${checked ? 'checked' : ''}>Выбрать все (${list.length})</label><div class="pickImages">${list.map((c) => `<label title="${esc(caption(c))}"><input type="checkbox" name="keys" value="${c.key}" ${checked ? 'checked' : ''}>${image(c)}<span>${esc(caption(c))}</span></label>`).join('')}</div>`
 }
 function bindAll() {
-  $('#toggle-all').onchange = (e) =>
-    all('[name=keys]', dialog).forEach((n) => (n.checked = e.target.checked))
+  const toggle = $('#toggle-all')
+  const boxes = all('[name=keys]', dialog)
+  toggle.onchange = () => boxes.forEach((n) => (n.checked = toggle.checked))
+  for (const box of boxes)
+    box.onchange = () => {
+      const count = boxes.filter((n) => n.checked).length
+      toggle.checked = count === boxes.length
+      toggle.indeterminate = count > 0 && !toggle.checked
+    }
+}
+export function exportUploads() {
+  const uploads = [...cards.values()].filter((c) => c.source === 'upload')
+  pop(
+    'Экспорт своих карточек',
+    `<p>Выберите до 100 карточек из «Моих загрузок». В ZIP войдут картинки в WebP и файл cards.json с названиями, описаниями, типами и ссылками. Доступ к доске останется прежним.</p>${chooser(uploads, false)}${ok('Скачать ZIP')}`,
+    async (_, n, button, form) => {
+      const keys = selected(form, 'keys')
+      if (!keys.length || keys.length > 100) throw Error('Выберите от 1 до 100 карточек.')
+      const query = new URLSearchParams(keys.map((key) => ['card', key]))
+      const res = await fetch(data.base + 'assets/export/?' + query, { cache: 'no-store' })
+      if (res.redirected || !res.ok || res.headers.get('Content-Type') !== 'application/zip')
+        throw Error('Не удалось скачать карточки. Обновите страницу и повторите попытку.')
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(await res.blob())
+      a.download = 'yamtrack-cards.zip'
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+      if (form.isConnected) close()
+    },
+    true,
+  )
+  bindAll()
 }
 function shareUrl(l) {
   return new URL(l.url, location.href).href
@@ -48,13 +78,14 @@ export function sharing(board, draw) {
   const uploads = [...cards.values()].filter((c) => c.source === 'upload')
   const missing = ranked.filter((k) => !cards.get(k)?.title).length
   pop(
-    'Поделиться',
-    `<p>Все, у кого есть ссылка, увидят текущую расстановку, обложки, названия, описания и ссылки карточек. Оценки, статусы, нераспределённые элементы и будущие правки останутся скрытыми.</p>
+    'Доступ к тир-листу',
+    `<p>Черновик виден только вам. По ссылке любой человек сможет открыть снимок доски без входа в Yamtrack.</p>
+<p>На снимке видны расстановка, обложки, названия, описания и ссылки карточек. Оценки, статусы, карточки без тира и будущие правки останутся скрытыми.</p>
 ${missing ? `<p>Без названия · ${missing}. Можно поделиться как есть.</p>` : ''}
 <label><input name="copy" type="checkbox">Разрешить сохранить свою версию</label>
-<p>Сохранённые копии останутся у получателей после отзыва ссылки.</p>
-<div class="ygroup">${btn('snapshot', 'Создать ссылку', 'link', 'yb yac')}${uploads.length ? btn('bundle', 'Набор картинок', 'image') : ''}</div>
-${data.links.length ? '<hr>' + links() : ''}`,
+<p>Для копирования нужен аккаунт. После отзыва ссылки сохранённые копии останутся у получателей.</p>
+<div class="ygroup">${btn('snapshot', 'Создать ссылку', 'link', 'yb yac')}${uploads.length ? btn('bundle', 'Набор карточек', 'image') : ''}</div>
+${data.links.length ? '<hr><b>Действующие ссылки</b>' + links() : ''}`,
     async (a, n, b, f) => {
       if (a === 'bundle') {
         pop(
@@ -93,7 +124,7 @@ ${data.links.length ? '<hr>' + links() : ''}`,
     draw()
     pop(
       'Ссылка готова',
-      `<input type="text" readonly autofocus aria-label="Ссылка" value="${esc(shareUrl(l))}"><p>По этой ссылке доступен ${l.bundle ? 'набор' : 'снимок доски'}. ${l.copy ? 'Можно сохранить копии.' : 'Только просмотр.'}</p>${btn('copy', 'Копировать', 'copy', 'yb yac')}`,
+      `<input type="text" readonly autofocus aria-label="Ссылка" value="${esc(shareUrl(l))}"><p>По этой ссылке доступен ${l.bundle ? 'набор' : 'снимок доски'}. ${l.copy ? 'Можно сохранить копии.' : 'Только просмотр.'}</p>${['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '<p class="warn">Локальная ссылка откроется только на этом устройстве.</p>' : ''}${btn('copy', 'Копировать', 'copy', 'yb yac')}`,
       () => copyLink(shareUrl(l)),
     )
   }

@@ -1,12 +1,16 @@
 """Private image ingestion. Originals and EXIF metadata are not retained."""
 
 import hashlib
+import json
 from io import BytesIO
+from tempfile import SpooledTemporaryFile
+from zipfile import ZipFile
 
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Case, Count, When
+from django.utils.text import slugify
 from PIL import Image, ImageOps
 
 from .boards import KINDS, check, text
@@ -14,6 +18,47 @@ from .models import Picture, TierAsset, release_pictures
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PIXELS = 24_000_000
+MAX_EXPORT = 100
+
+
+def export_cards(user, keys):
+    """Write only the owner's selected full WebPs and portable metadata."""
+    check(0 < len(keys) <= MAX_EXPORT and all(k.startswith("a") for k in keys))
+    ids = [int(k[1:]) for k in keys]
+    position = Case(*(When(pk=pk, then=i) for i, pk in enumerate(ids)))
+    cards = (
+        TierAsset.objects.filter(owner=user, pk__in=ids)
+        .select_related("picture")
+        .defer("picture__thumb")
+        .order_by(position)
+    )
+    manifest = []
+    # FileResponse owns the open stream and closes it after sending the body.
+    archive = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")  # noqa: SIM115
+    try:
+        with ZipFile(archive, "w") as bundle:
+            for index, card in enumerate(cards.iterator(chunk_size=4), 1):
+                name = slugify(card.title, allow_unicode=True)[:80] or "card"
+                filename = f"{index:03}-{name}.webp"
+                bundle.writestr(filename, bytes(card.picture.full))
+                manifest.append(
+                    {
+                        "file": filename,
+                        "title": card.title,
+                        "type": card.kind,
+                        "description": card.description,
+                        "link": card.link,
+                    }
+                )
+            check(len(manifest) == len(ids))
+            bundle.writestr(
+                "cards.json", json.dumps(manifest, ensure_ascii=False, indent=2)
+            )
+        archive.seek(0)
+    except Exception:
+        archive.close()
+        raise
+    return archive
 
 
 def webp(image, size):

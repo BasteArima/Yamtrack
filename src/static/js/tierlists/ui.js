@@ -73,6 +73,8 @@ export function safeUrl(url) {
   }
 }
 export const caption = (c) => c?.title || 'Без названия'
+const scoreFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+export const scoreText = (score) => scoreFormat.format(Number(score))
 export function image(c, lazy = true) {
   const src = safeUrl(c?.image)
   return src
@@ -82,7 +84,7 @@ export function image(c, lazy = true) {
 export function detail(c) {
   const name = esc(caption(c)),
     href = safeUrl(c.link)
-  const rating = c.score != null ? `★ ${Number(c.score).toLocaleString('ru')} / 10` : ''
+  const rating = c.score != null ? `★ ${scoreText(c.score)} / 10` : ''
   return `<div class="yrow"><div class="ycover">${image(c, false)}</div><div><b>${href ? `<a class="detailLink" target="_blank" rel="noopener noreferrer" href="${esc(href)}">${name} ${icon('external-link')}</a>` : name}</b>
 <p>${esc([c.year, types[c.type], statuses[c.status], rating].filter(Boolean).join(' · '))}</p>
 ${c.description ? `<p>${esc(c.description)}</p>` : ''}</div></div>`
