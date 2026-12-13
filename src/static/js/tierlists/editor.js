@@ -136,7 +136,8 @@ function draw() {
 <select aria-label="Источник карточек" id="tray-tab">${options(sources, tab)}</select>
 <div class="tray-actions">${btn('upload', 'Загрузить', 'upload')}${hasUploads ? btn('export', 'Экспорт', 'download') : ''}${data.guest ? '' : tool('filter', 'funnel', 'Статусы и обновление библиотеки')}${tool('sort', 'arrows-up-down', 'Сортировка')}</div></div>
 <div class="yzone" data-zone="-1"></div></section>`
-  main.innerHTML = `<div class="ycrumb">${data.guest ? 'Гостевой режим · Черновик хранится в этом браузере. В одной доске можно сочетать разные типы медиа.' : back + icon('chevron-right') + types[board.type]}</div>
+  const guestInfo = `<span>Гостевой режим · ${data.fastKey ? '<span class="fast-search">Быстрый поиск · </span>' : ''}Черновик хранится в этом браузере. В одной доске можно сочетать разные типы медиа.</span>`
+  main.innerHTML = `<div class="ycrumb">${data.guest ? guestInfo : back + icon('chevron-right') + types[board.type]}</div>
 <div class="yflex"><div class="ytitle"><h2>${esc(board.name)}</h2>${tool('rename', 'edit', 'Изменить название')}</div>
 <div class="ygroup tools">${tool('undo', 'circle-spinning-counter-clockwise', 'Отменить (Ctrl+Z)')}${tool('redo', 'circle-spinning-clockwise', 'Повторить (Ctrl+Y)')}
 ${data.guest ? '' : btn('auto', 'По оценкам', 'wand')}${btn('png', 'PNG', 'download')}${data.guest ? btn('transfer', 'Сохранить в аккаунт', 'save', 'yb yac') : btn('share', 'Поделиться', 'link', 'yb yac')}${tool('settings', 'settings', 'Настройки доски')}</div></div>
@@ -520,6 +521,7 @@ export function start() {
   onAction(main, actions)
   initUploads(place)
   initSearch(choose, place, zonesFor)
+  if (data.guest) window.addEventListener('guestaccess', draw)
   if (data.guest && data.account && new URLSearchParams(location.search).get('transfer') === '1') {
     history.replaceState(null, '', location.pathname)
     import('./guest.js').then((guest) => guest.transfer())

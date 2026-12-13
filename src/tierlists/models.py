@@ -6,6 +6,19 @@ from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 
 
+class GuestLink(models.Model):
+    """Revocable capability for faster catalogue search only."""
+
+    issuer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    label = models.CharField(max_length=60, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        """Do not include the bearer token in logs."""
+        return self.label or f"Guest link #{self.pk}"
+
+
 class Picture(models.Model):
     """Private, immutable WebPs backed up with PostgreSQL, never public MEDIA_URL."""
 

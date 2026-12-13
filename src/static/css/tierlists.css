@@ -1223,6 +1223,15 @@ main:has(#tiers .yright) > .container {
 }
 .yt .shareLink a {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.yt .shareLink a svg {
+  display: inline-block;
+  vertical-align: middle;
+}
+.yt .fast-search {
+  color: #87dcba;
 }
 .yt .shareLink small {
   display: block;

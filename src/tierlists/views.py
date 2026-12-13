@@ -6,7 +6,7 @@ from functools import wraps
 import requests
 from django.contrib.auth.decorators import login_not_required
 from django.core import signing
-from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -21,8 +21,8 @@ from app.providers import services
 
 from . import assets, boards, sharing
 from .boards import check, text
-from .limits import MAX_IMPORT, limited, reserve
-from .models import Picture, Snapshot, TierAsset, TierList
+from .limits import MAX_IMPORT, fast_link, limited, reserve
+from .models import GuestLink, Picture, Snapshot, TierAsset, TierList
 
 SALT = "tierlists.search"
 GUEST_SALT = "tierlists.guest"
@@ -119,7 +119,14 @@ def page(request, initial):
 def home(request):
     """Full gallery and creation form."""
     custom = boards.lists_for(request.user).values("id", "name")
-    return page(request, {**gallery(request.user), "sources": list(custom)})
+    return page(
+        request,
+        {
+            **gallery(request.user),
+            "sources": list(custom),
+            "manageGuests": request.user.is_superuser,
+        },
+    )
 
 
 @login_not_required
@@ -139,6 +146,48 @@ def guest(request):
             "login": reverse("account_login"),
         },
     )
+
+
+@login_not_required
+@never_cache
+@require_GET
+@limited
+def guest_access(request):
+    """Validate a fragment supplied by the editor without setting a session flag."""
+    return JsonResponse({"fast": bool(fast_link(request))})
+
+
+@api
+@transaction.atomic
+def manage_guests(request, data):
+    """Allow superusers to create, list and revoke their own guest links."""
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    links = GuestLink.objects.filter(issuer=request.user)
+    action = data.get("action")
+    if action == "create":
+        reserve(request.user, GuestLink)
+        GuestLink.objects.create(
+            issuer=request.user, label=text(data.get("label", ""), 60)
+        )
+    elif action == "revoke":
+        pk = data.get("id")
+        check(type(pk) is int and 0 < pk < 2**63)
+        links.get(pk=pk).delete()
+    else:
+        check(action == "list")
+    base = reverse("tierlists:guest")
+    return {
+        "links": [
+            {
+                "id": link.pk,
+                "name": link.label or f"Ссылка № {link.pk}",
+                "url": f"{base}#fast={link.token.hex}",
+                "created": link.created,
+            }
+            for link in links.order_by("-pk")
+        ]
+    }
 
 
 def share_summary(snapshot):

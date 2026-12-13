@@ -1,5 +1,6 @@
 import {
   $,
+  btn,
   cards,
   checks,
   data,
@@ -63,7 +64,7 @@ function gallery() {
             )
             .join('')
     const create = `<a class="yb yac" href="?new=game">${icon('plus')} Создать тир-лист</a>`
-    main.innerHTML = `<div class="ghead"><h2>Тир-листы</h2>${data.lists.length ? create : ''}</div>
+    main.innerHTML = `<div class="ghead"><h2>Тир-листы</h2><div class="ygroup">${btn('guests', 'Гостевой режим', 'link')}${data.lists.length ? create : ''}</div></div>
 ${data.lists.length ? `<div class="gtools"><div class="gfilters">${filters}</div><div class="goptions"><label>${icon('arrows-up-down')}<select class="gsort" aria-label="Сортировка">${options({ recent: 'Сначала новые', abc: 'По названию', size: 'По размеру' }, order)}</select></label></div></div>` : ''}
 ${filtered.length ? `<div class="ggrid">${filtered.map(mini).join('')}</div>` : `<div class="gnone">${icon('grid')}<h3>${data.lists.length ? 'Ничего не найдено' : 'Создайте первый тир-лист'}</h3>${data.lists.length ? '<a class="yb" href=".">Сбросить фильтры</a>' : create}</div>`}`
     if ($('.gsort'))
@@ -87,7 +88,8 @@ ${filtered.length ? `<div class="ggrid">${filtered.map(mini).join('')}</div>` : 
       tile.href = editor.href
     }
   }
-  onAction(main, (_, k) => {
+  onAction(main, async (action, k) => {
+    if (action === 'guests') return (await import('./sharing.js')).guestLinks()
     type = k
     render()
   })

@@ -36,8 +36,37 @@ function restore(card) {
   next = Math.max(next, Number(card.key.slice(1)) + 1)
   return local
 }
+export function ordinarySearch(message) {
+  data.fastKey = ''
+  document.querySelector('.fast-search')?.remove()
+  history.replaceState(null, '', location.pathname + location.search)
+  notify(message + ' Включён обычный поиск.', 8000)
+}
+
+async function checkLink() {
+  const hash = location.hash
+  const key = new URLSearchParams(hash.slice(1)).get('fast')
+  data.fastKey = ''
+  if (key === null) return
+  try {
+    const valid =
+      /^[a-f0-9]{32}$/.test(key) &&
+      (await serverRequest('guest/access/', undefined, undefined, key)).fast
+    if (location.hash !== hash) return
+    if (valid) data.fastKey = key
+    else ordinarySearch('Ссылка для друзей недействительна.')
+  } catch {
+    if (location.hash === hash) notify('Не удалось проверить ссылку. Доступен обычный поиск.')
+  }
+}
+
 export async function initialize() {
   data.user = 'guest'
+  await checkLink()
+  window.addEventListener('hashchange', async () => {
+    await checkLink()
+    window.dispatchEvent(new Event('guestaccess'))
+  })
   data.board = {
     id: 0,
     name: 'Мой тир-лист',
