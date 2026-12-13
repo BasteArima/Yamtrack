@@ -1,6 +1,7 @@
 """Resource budgets shared by the tier editor and read-only links."""
 
 from functools import wraps
+from ipaddress import ip_address
 from time import time
 
 from django.contrib.auth import get_user_model
@@ -9,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q, Sum
 from django.db.models.functions import Length
 from django.http import JsonResponse
+from django.utils.crypto import salted_hmac
 
 from .models import Picture, Snapshot, TierAsset, TierList
 
@@ -35,7 +37,32 @@ BUDGETS = {
     "shared_picture": 12000,
     "shared": 300,
     "guest": 300,
+    "transfer": 10,
+    "guest_search": 30,
 }
+
+
+def guest_address(request):
+    """Use the immediate peer or the last hop supplied by the local reverse proxy."""
+    peer = request.META.get("REMOTE_ADDR", "")
+    try:
+        if ip_address(peer).is_loopback:
+            peer = request.headers.get("X-Real-IP", peer)
+            chain = request.headers.get("X-Forwarded-For", "").rsplit(",", 2)
+            if (
+                len(chain) > 1
+                and ip_address(peer).is_private
+                and chain[-1].strip() == peer
+            ):
+                return str(ip_address(chain[-2].strip()))
+    except ValueError:
+        return "unknown"
+    return peer
+
+
+def over_budget(key, maximum):
+    """Keep the original bucket expiry across increments."""
+    return not cache.add(key, 1, MINUTE + 1) and cache.incr(key) > maximum
 
 
 def limited(view):
@@ -51,8 +78,13 @@ def limited(view):
         if name == "full":
             maximum = 2000 if request.user.pk else 500
         now = int(time())
+        public_search = name == "guest_search"
+        if public_search:
+            key = salted_hmac("tiers.search", guest_address(request)).hexdigest()
         bucket = f"tiers:{name}:{key}:{now // MINUTE}"
-        if not cache.add(bucket, 1, MINUTE + 1) and cache.incr(bucket) > maximum:
+        if over_budget(bucket, maximum) or (
+            public_search and over_budget(f"tiers:catalog:{now // MINUTE}", 180)
+        ):
             response = JsonResponse(
                 {"error": "Слишком много запросов. Повторите через минуту."},
                 status=429,

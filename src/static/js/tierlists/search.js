@@ -10,6 +10,8 @@ import {
   onAction,
   options,
   request,
+  serverRequest,
+  storage,
   search,
   scoreText,
   statuses,
@@ -22,10 +24,13 @@ export function initSearch(choose, place, zone) {
   const kind = data.board.type
   const multiple = kind === 'mixed' || kind === 'custom'
   const choices = Object.fromEntries(data.types.filter((k) => k !== 'season').map((k) => [k, types[k]]))
+  const preference = data.guest && storage.read('catalogue')
+  const initial = Object.hasOwn(choices, preference) ? preference : 'game'
   type.innerHTML = multiple
-    ? `<select aria-label="Искать в каталоге">${options(choices, 'game')}</select>`
+    ? `<select aria-label="Искать в каталоге">${options(choices, initial)}</select>`
     : icon(kind) + types[kind]
-  search.placeholder = 'Найти тайтл или свою карточку…'
+  search.placeholder = data.guest ? 'Найти в каталоге…' : 'Найти тайтл или свою карточку…'
+  let awaitingQuery = false
   let timer,
     controller,
     matches = []
@@ -37,7 +42,10 @@ export function initSearch(choose, place, zone) {
   function render(local, external, info = '') {
     matches = []
     const groups = [
-      ['В библиотеке и на доске', local.filter((c) => c.source !== 'upload')],
+      [
+        data.guest ? 'На устройстве' : 'В библиотеке и на доске',
+        local.filter((c) => c.source !== 'upload'),
+      ],
       ['Мои загрузки', local.filter((c) => c.source === 'upload')],
       ['Каталог', external],
     ]
@@ -52,7 +60,7 @@ export function initSearch(choose, place, zone) {
                   const i = matches.push(c) - 1
                   const meta = [
                     types[c.type],
-                    c.source !== 'upload' ? c.source.toUpperCase() : '',
+                    !['upload', 'local'].includes(c.source) ? c.source.toUpperCase() : '',
                     c.year,
                     statuses[c.status],
                     c.score != null ? '★ ' + scoreText(c.score) : '',
@@ -70,47 +78,71 @@ export function initSearch(choose, place, zone) {
           : '<div>Ничего не найдено</div>')
     hit.hidden = false
   }
-  function results() {
+  function results(explicit = false) {
     hide()
-    const q = search.value.trim().toLowerCase()
-    const local = [...cards.values()].filter((c) => c.title.toLowerCase().includes(q))
+    awaitingQuery = false
+    const q = search.value.trim()
+    const lowered = q.toLowerCase()
+    const local = [...cards.values()].filter((c) => caption(c).toLowerCase().includes(lowered))
     const subset = local.slice(0, 12)
     const media = multiple ? $('select', type).value : kind
     if (!q || media === 'season') {
-      render(subset, [])
+      render(
+        subset,
+        [],
+        data.guest ? 'Выберите тип справа. Для коротких названий нажмите Enter или лупу.' : '',
+      )
+      return
+    }
+    const short = data.guest && [...q].length < 3
+    if (short && explicit !== true) {
+      awaitingQuery = true
+      render(subset, [], 'Чтобы найти «' + q + '», нажмите Enter или лупу.')
       return
     }
     render(subset, [], 'Ищем в каталоге…')
     const task = new AbortController()
     controller = task
-    timer = setTimeout(async () => {
-      try {
-        const result = await request(
-          'search/?' + new URLSearchParams({ q, type: media }),
-          undefined,
-          task.signal,
-        )
-        if (task.signal.aborted) return
-        const match = (c) =>
-          [...cards.values()].find(
-            (x) => x.source === c.source && x.type === c.type && String(x.mediaId) === String(c.mediaId),
+    timer = setTimeout(
+      async () => {
+        try {
+          const result = await serverRequest(
+            (data.guest ? 'guest/search/?' : 'search/?') + new URLSearchParams({ q, type: media }),
+            undefined,
+            task.signal,
           )
-        const more = []
-        for (const c of result.cards) {
-          const known = match(c)
-          if (!known) more.push(c)
-          else if (!subset.includes(known)) subset.push(known)
+          if (task.signal.aborted) return
+          const match = (c) =>
+            [...cards.values()].find(
+              (x) =>
+                x.source === c.source && x.type === c.type && String(x.mediaId) === String(c.mediaId),
+            )
+          const more = []
+          for (const c of result.cards) {
+            const known = match(c)
+            if (!known) more.push(c)
+            else if (!subset.includes(known)) subset.push(known)
+          }
+          render(
+            subset,
+            more,
+            short && !result.cards.length
+              ? 'Нет совпадений. Попробуйте другое название или загрузите обложку.'
+              : '',
+          )
+        } catch (e) {
+          if (!task.signal.aborted) render(subset, [], e.message)
         }
-        render(subset, more)
-      } catch (e) {
-        if (!task.signal.aborted) render(subset, [], e.message)
-      }
-    }, 300)
+      },
+      explicit === true ? 0 : data.guest ? 500 : 300,
+    )
   }
   onAction(hit, async (a, n) => {
     let c = matches[n]
     hide()
-    if (c.ticket) {
+    if (data.guest && c.ticket) {
+      c = (await import('./guest.js')).catalogueCard(c)
+    } else if (c.ticket) {
       c = await request(data.board.id + '/pick/', { ticket: c.ticket })
       cards.set(c.key, c)
     }
@@ -121,7 +153,12 @@ export function initSearch(choose, place, zone) {
   })
   search.onfocus = results
   search.oninput = results
-  if (multiple) $('select', type).onchange = results
+  if (data.guest) $('#guest-find').onclick = () => results(true)
+  if (multiple)
+    $('select', type).onchange = (e) => {
+      if (data.guest) storage.write('catalogue', e.target.value)
+      results()
+    }
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.yfind')) hide()
   })
@@ -135,7 +172,8 @@ export function initSearch(choose, place, zone) {
     const lines = all('.yhit button:first-child', hit)
     if (e.key === 'Enter' && e.target === search) {
       e.preventDefault()
-      lines[0]?.click()
+      if (data.guest && (awaitingQuery || !lines.length)) results(true)
+      else lines[0]?.click()
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (e.target.tagName === 'SELECT') return

@@ -133,6 +133,24 @@ class WeekStartDayChoices(models.TextChoices):
     SUNDAY = "sunday", _("Sunday")
 
 
+class Invitation(models.Model):
+    """A single use registration link. Only the issuer sees the raw secret."""
+
+    issuer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64, unique=True)
+    created = models.DateTimeField(auto_now_add=True)
+    expires = models.DateTimeField()
+    revoked = models.DateTimeField(null=True)
+    used = models.DateTimeField(null=True)
+    recipient = models.ForeignKey(
+        settings.AUTH_USER_MODEL, related_name="+", null=True, on_delete=models.SET_NULL
+    )
+
+    def __str__(self):
+        """Do not expose token material."""
+        return f"Invitation #{self.pk}"
+
+
 class User(AbstractUser):
     """Custom user model."""
 
