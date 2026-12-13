@@ -1,0 +1,39 @@
+{% load static app_tags i18n %}
+{% get_search_media_types user as search_types %}
+{% if search_types %}
+  <link rel="stylesheet"
+        href="{% static 'css/tierlists.css' %}{% get_static_file_mtime 'css/tierlists.css' %}">
+  <div class="yt w-full max-w-2xl">
+    <form method="get"
+          id="quick-search"
+          class="yfind"
+          action="{% url 'search' %}"
+          data-library="{% url 'tierlists:quick' %}"
+          data-catalogue="{% url 'tierlists:search' %}">
+      <button type="submit" class="go-search" aria-label="{% trans 'Search' %}">
+        {% include "app/icons/magnifying-glass.svg" %}
+      </button>
+      <input type="search"
+             id="global-search"
+             name="q"
+             value="{{ request.GET.q }}"
+             maxlength="120"
+             required
+             aria-label="{% trans 'Search' %}"
+             autocomplete="off"
+             placeholder="Search {{ search_type|media_type_readable_plural|lower }}...">
+      <input type="hidden" name="media_type" value="{{ search_type }}">
+      <span id="search-type"></span>
+      <div class="yhits" hidden></div>
+      <template>
+        {% for kind in search_types %}
+          <span data-icon="{{ kind.value }}" data-label="{{ kind.display }}">{% icon kind.value False %}</span>
+        {% endfor %}
+        <span data-icon="checkmark">{% include "app/icons/checkmark.svg" %}</span>
+        <span data-icon="chevron-down">{% include "app/icons/chevron-down.svg" %}</span>
+      </template>
+    </form>
+  </div>
+  <script type="module"
+          src="{% static 'js/tierlists/quick.js' %}{% get_static_file_mtime 'js/tierlists/quick.js' %}"></script>
+{% endif %}

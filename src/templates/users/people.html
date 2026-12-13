@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% load static app_tags %}
+{% block extra_head %}
+  <link rel="stylesheet"
+        href="{% static 'css/community.css' %}{% get_static_file_mtime 'css/community.css' %}">
+{% endblock extra_head %}
+{% block title %}
+  Люди · Yamtrack
+{% endblock title %}
+{% block content %}
+  <div class="social">
+    <header>
+      <h1>Люди</h1>
+      <a class="so-action" href="{% url 'social_profile' user.pk %}">Мой профиль</a>
+    </header>
+    <div class="so-grid">
+      <section>
+        <h2>Недавняя активность</h2>
+        {% include "users/social_events.html" %}
+      </section>
+      <aside>
+        <details id="settings" open>
+          <summary>Настройки моего профиля</summary>
+          <form method="post">
+            {% csrf_token %}
+            <label>
+              Кто видит профиль
+              <select name="audience">
+                <option value="private"
+                        {% if user.social_audience == "private" %}selected{% endif %}>Только я</option>
+                {% if user.is_public %}
+                  <option value="members"
+                          {% if user.social_audience == "members" %}selected{% endif %}>Пользователи Yamtrack</option>
+                  <option value="public"
+                          {% if user.social_audience == "public" %}selected{% endif %}>
+                    Все, включая гостей по ссылке
+                  </option>
+                {% endif %}
+              </select>
+            </label>
+            {% if not user.is_public %}
+              <p>
+                Сначала разрешите просмотр профиля в <a href="{% url 'account' %}">настройках аккаунта</a>.
+              </p>
+            {% endif %}
+            <label>
+              О себе<textarea rows="3" maxlength="180" name="bio" placeholder="Любимые жанры, игры, фильмы…">{{ user.social_bio }}</textarea>
+            </label>
+            <p>
+              Если открыть профиль, участники увидят вас в разделе «Люди». В профиле и ленте видны добавления, завершения и оценки из доступных зрителю категорий. Заметки и ручные записи скрыты. Тир-листы публикуются отдельно.
+            </p>
+            <p>Эта настройка не меняет доступ по ранее созданным ссылкам на доски и списки библиотеки.</p>
+            <button class="so-action"
+                    type="submit"
+                    {% if user.is_demo %}disabled{% endif %}>Сохранить</button>
+          </form>
+        </details>
+        <section>
+          <h2>
+            Участники <small>{{ members|length }}</small>
+          </h2>
+          {% for member in members %}
+          <a class="so-member" href="{% url 'social_profile' member.pk %}"><span class="so-avatar">{{ member.username|first|upper }}</span>
+          <div>
+            {{ member.username }}<small>{{ member.social_bio|truncatechars:56 }}</small>
+          </div>
+        </a>
+      {% empty %}
+        <p>Здесь появятся те, кто откроет профиль.</p>
+      {% endfor %}
+    </section>
+  </aside>
+</div>
+</div>
+{% endblock content %}

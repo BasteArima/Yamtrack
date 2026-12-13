@@ -208,6 +208,7 @@
   border-radius: 8px;
   padding: 6px;
 }
+.yt .yhits a,
 .yt .yhits button {
   display: flex;
   gap: 12px;
@@ -217,6 +218,8 @@
   text-align: left;
   border-radius: 5px;
 }
+.yt .yhits a:hover,
+.yt .yhits a:focus,
 .yt .yhits button:hover,
 .yt .yhits button:focus {
   background: #39404b;
@@ -238,6 +241,18 @@
 }
 .yt .yhits > div {
   padding: 10px;
+}
+.yt .yhits a {
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.yt .yhits .qAll {
+  color: #bfc5ff;
+  padding: 12px 10px;
+}
+.yt .go-search {
+  color: var(--low);
+  flex: none;
 }
 .yt .yhits button > svg {
   color: #a5b4fc;
@@ -1411,4 +1426,30 @@ main:has(#tiers .yright) > .container {
 }
 .yt .yzone {
   scroll-margin-top: 78px;
+}
+.yt .tier-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(52px, 20%));
+  align-items: center;
+  gap: 12px 8px;
+  overflow-wrap: anywhere;
+}
+.yt .tier-compare div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.yt .tier-compare img {
+  width: 36px;
+  height: 53px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.yt .tier-compare b {
+  border-left: 5px solid;
+  padding-left: 9px;
+}
+.yt .tier-compare span {
+  font-size: 12px;
+  color: #aab5c5;
 }

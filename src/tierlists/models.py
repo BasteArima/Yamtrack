@@ -71,6 +71,7 @@ class Snapshot(models.Model):
     board = models.ForeignKey(TierList, on_delete=models.CASCADE)
     payload = models.JSONField()
     can_copy = models.BooleanField(default=False)
+    on_profile = models.BooleanField(default=False)
     pictures = models.ManyToManyField(Picture, blank=True)
     created = models.DateTimeField(auto_now_add=True)
 

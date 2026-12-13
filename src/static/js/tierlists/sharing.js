@@ -108,7 +108,7 @@ function links() {
   return data.links
     .map(
       (link, n) =>
-        `<div class="shareLink"><a target="_blank" rel="noopener noreferrer" href="${esc(link.url)}">${esc(link.name)} ${icon('external-link')}<small>${link.bundle ? 'Набор' : 'Версия'} · ${new Date(link.created).toLocaleString('ru', { dateStyle: 'short', timeStyle: 'short' })} · ${link.copy ? 'копирование разрешено' : 'просмотр'}</small></a>${tool('copy:' + n, 'copy', 'Копировать ссылку')}${tool('revoke:' + n, 'trashcan', 'Отозвать ссылку')}</div>`,
+        `<div class="shareLink"><a target="_blank" rel="noopener noreferrer" href="${esc(link.url)}">${esc(link.name)} ${icon('external-link')}<small>${link.profile ? 'В профиле' : link.bundle ? 'Набор' : 'Версия'} · ${new Date(link.created).toLocaleString('ru', { dateStyle: 'short', timeStyle: 'short' })} · ${link.copy ? 'копирование разрешено' : 'просмотр'}</small></a>${tool('copy:' + n, 'copy', 'Копировать ссылку')}${tool('revoke:' + n, 'trashcan', 'Отозвать ссылку')}</div>`,
     )
     .join('')
 }
@@ -118,12 +118,13 @@ export function sharing(board, draw) {
   const missing = ranked.filter((k) => !cards.get(k)?.title).length
   pop(
     'Доступ к тир-листу',
-    `<p>Черновик виден только вам. Каждая ссылка открывает версию доски на момент создания ссылки. Смотреть её можно без входа в Yamtrack. Чтобы показать новые правки, создайте новую ссылку.</p>
+    `<p>Черновик виден только вам. Обычная ссылка открывает текущую версию всем, кто её получит, даже без входа в Yamtrack.</p>
 <p>На снимке видны расстановка, обложки, названия, описания и ссылки карточек. Оценки, статусы, карточки без тира и будущие правки останутся скрытыми.</p>
 ${missing ? `<p>Без названия · ${missing}. Можно поделиться как есть.</p>` : ''}
 <label><input name="copy" type="checkbox">Разрешить сохранить свою версию</label>
 <p>Для копирования нужен аккаунт. После отзыва ссылки сохранённые копии останутся у получателей.</p>
-<div class="ygroup">${btn('snapshot', 'Создать ссылку', 'link', 'yb yac')}${uploads.length ? btn('bundle', 'Набор карточек', 'image') : ''}</div>
+<div class="ygroup">${btn('snapshot', 'Создать ссылку', 'link', 'yb yac')}${data.canPublish ? btn('profile', 'В профиль', 'eye') : ''}${uploads.length ? btn('bundle', 'Набор карточек', 'image') : ''}</div>
+${data.canPublish ? '<p>«В профиль» покажет эту версию аудитории профиля и заменит предыдущую публикацию. Если одна из категорий скрыта для зрителя, он не увидит всю доску.</p>' : `<p>Для публикации в профиле откройте его в разделе <a class="detailLink" href="${esc(data.people)}#settings">Люди</a>.</p>`}
 ${data.links.length ? '<hr><b>Действующие ссылки</b>' + links() : ''}<hr><a class="detailLink" href="${esc(data.base)}guest/" target="_blank" rel="noopener">Пустой редактор для гостей ↗</a><p>Друзья могут собрать свой тир-лист без регистрации. Изображения останутся в их браузере.</p>`,
     async (a, n, b, f) => {
       if (a === 'bundle') {
@@ -143,8 +144,14 @@ ${data.links.length ? '<hr><b>Действующие ссылки</b>' + links()
         bindAll()
         return
       }
-      if (a === 'snapshot') {
-        await publish({ copy: f.elements.copy.checked })
+      if (a === 'snapshot' || a === 'profile') {
+        if (
+          a === 'profile' &&
+          data.links.some((l) => l.profile) &&
+          !confirm('Заменить публикацию в профиле? Старая ссылка на публикацию перестанет работать.')
+        )
+          return
+        await publish({ copy: f.elements.copy.checked, profile: a === 'profile' })
         return
       }
       const link = data.links[n]
@@ -159,11 +166,12 @@ ${data.links.length ? '<hr><b>Действующие ссылки</b>' + links()
   )
   async function publish(values) {
     const l = await request(board.id + '/share/', { revision: board.revision, ...values })
+    if (l.profile) data.links = data.links.filter((v) => !v.profile)
     data.links.unshift(l)
     draw()
     pop(
-      'Ссылка готова',
-      `<input type="text" readonly autofocus aria-label="Ссылка" value="${esc(shareUrl(l))}"><p>По этой ссылке доступен ${l.bundle ? 'набор' : 'снимок доски'}. ${l.copy ? 'Можно сохранить копии.' : 'Только просмотр.'}</p>${['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '<p class="warn">Локальная ссылка откроется только на этом устройстве.</p>' : ''}${btn('copy', 'Копировать', 'copy', 'yb yac')}`,
+      l.profile ? 'Опубликовано в профиле' : 'Ссылка готова',
+      `<input type="text" readonly autofocus aria-label="Ссылка" value="${esc(shareUrl(l))}"><p>${l.profile ? 'Видимость зависит от настроек профиля и категорий.' : 'По этой ссылке доступен ' + (l.bundle ? 'набор' : 'снимок доски') + '.'} ${l.copy ? 'Можно сохранить копии.' : 'Только просмотр.'}</p>${['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? '<p class="warn">Локальная ссылка откроется только на этом устройстве.</p>' : ''}${btn('copy', 'Копировать', 'copy', 'yb yac')}`,
       () => copyLink(shareUrl(l)),
     )
   }
@@ -184,7 +192,7 @@ export async function readOnly() {
   main.style.setProperty('--fit', s.fit)
   const available = [...cards.values()].filter((c) => c.source !== 'manual')
   main.innerHTML = `${data.user ? '<div class="ycrumb">' + back + '</div>' : ''}
-<div class="ghead"><h2>${esc(s.name)}</h2>${s.copy && data.user && available.length ? btn('import', 'Сохранить себе', 'copy', 'yb yac') : ''}</div>
+<div class="ghead"><h2>${esc(s.name)}</h2><div class="ygroup">${!s.bundle && data.targets.length ? btn('compare', 'Сравнить с моей') : ''}${s.copy && data.user && available.length ? btn('import', 'Сохранить себе', 'copy', 'yb yac') : ''}</div></div>
 <p class="yminor">${types[s.type]} · ${cards.size} ${s.copy && !data.user ? ' · Войдите, чтобы сохранить себе' : ''}</p>
 <div class="sharedBoard">${boardHTML(s, true)}</div>`
   onAction(main, (a, n) => {
@@ -192,6 +200,7 @@ export async function readOnly() {
       pop('Подробности', detail(cards.get(n)), () => {})
       return
     }
+    if (a === 'compare') return compare(s)
     if (a !== 'import') return
     const choices = { new: 'Новый тир-лист' }
     if (available.every((c) => c.source === 'upload')) choices.assets = 'Только мои загрузки'
@@ -217,4 +226,37 @@ ${chooser(available)}${ok('Сохранить')}`,
     if ($('#positions'))
       $('select', dialog).onchange = (e) => ($('#positions').hidden = e.target.value !== 'new')
   })
+}
+
+function compare(s, result, chosen) {
+  const choices = Object.fromEntries(data.targets.map((t) => [t.id, t.title]))
+  const picker = `<label>Ваша доска<select name="board">${options(choices, chosen)}</select></label>${ok('Сравнить')}`
+  const tag = (row) => `<b style="border-color:${esc(row.color)}">${esc(row.name)}</b>`
+  let html = ''
+  if (result) {
+    html = `<hr><h3>${result.percent == null ? 'Общие карточки' : 'Сходство расстановки · ' + result.percent + '%'}</h3>
+    <p>Общих · ${result.common.length}　 Только у вас · ${result.mineOnly}　 Только у автора · ${result.theirOnly}</p>`
+    if (!result.common.length)
+      html +=
+        '<p>Нет общих карточек с выбранным тиром. Сравниваются одинаковые записи каталога и копии одной загрузки.</p>'
+    else
+      html += `<p>${result.percent == null ? 'Для процента нужны минимум два тира на каждой доске.' : 'Верхний тир соответствует 100%, нижний — 0%. Из 100% вычитаем среднее расстояние между тирами общих карточек. Сначала показаны самые большие расхождения.'}</p>
+    <div class="tier-compare"><span>Карточка</span><span>Автор</span><span>Вы</span>
+    ${result.common
+      .map((row) => {
+        const c = cards.get(row.key)
+        return `<div>${image(c)}${esc(caption(c))}</div>${tag(row.theirs)}${tag(row.mine)}`
+      })
+      .join('')}</div>`
+  }
+  pop(
+    'Сравнить с моей доской',
+    `<p>Авторская доска · ${esc(s.name)}. Результат видите только вы.</p>` + picker + html,
+    async (a, n, b, f) => {
+      const id = f.elements.board.value
+      const response = await request('s/' + s.token + '/compare/' + id + '/')
+      if (f.isConnected && dialog.open) compare(s, response, id)
+    },
+    true,
+  )
 }
