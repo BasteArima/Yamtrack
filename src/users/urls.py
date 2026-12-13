@@ -1,8 +1,12 @@
 from django.urls import path
 
-from users import views
+from users import invitations, views
 
 urlpatterns = [
+    path("settings/invitations/", invitations.manage, name="invitations"),
+    path(
+        "accounts/invited/", invitations.InvitedSignup.as_view(), name="invited_signup"
+    ),
     path("settings/account", views.account, name="account"),
     path("settings/notifications", views.notifications, name="notifications"),
     path("notifications/search/", views.search_items, name="search_notification_items"),

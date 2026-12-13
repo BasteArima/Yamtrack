@@ -1,4 +1,4 @@
-import { cards, data, palette, notify } from './ui.js'
+import { cards, data, palette, notify, pop, ok, btn, esc, serverRequest } from './ui.js'
 
 let db
 let next = 1
@@ -31,7 +31,7 @@ function transaction(mode, fn) {
   })
 }
 function restore(card) {
-  const local = { ...card, image: URL.createObjectURL(card.blob) }
+  const local = card.blob ? { ...card, image: URL.createObjectURL(card.blob) } : card
   cards.set(card.key, local)
   next = Math.max(next, Number(card.key.slice(1)) + 1)
   return local
@@ -41,7 +41,7 @@ export async function initialize() {
   data.board = {
     id: 0,
     name: 'Мой тир-лист',
-    type: 'custom',
+    type: 'mixed',
     revision: 0,
     layout: {
       rows: [...'SABCD'].map((name, i) => ({ name, color: palette[i], ids: [] })),
@@ -60,6 +60,7 @@ export async function initialize() {
     const saved = await transaction('readonly', (entry) => entry)
     if (saved) {
       Object.assign(data.board, saved.board)
+      data.board.type = 'mixed'
       saved.files.forEach(restore)
     }
   } catch {
@@ -88,7 +89,13 @@ async function add(body) {
   return restore({ key: 'a' + next++, title: body.get('title'), type: '', source: 'local', blob })
 }
 
-// The editor routes every guest command here, without a network fallback.
+export function catalogueCard(card) {
+  if (card.key && cards.has(card.key)) return card
+  if (cards.size >= 500) throw Error('До 500 карточек на гостевой доске.')
+  return restore({ ...card, key: 'i' + next++ })
+}
+
+// Draft edits and uploads stay in this browser.
 export async function localRequest(path, body) {
   if (path === 'assets/') return add(body)
   if (path === '0/library/') return { revision: data.board.revision, cards: [...cards.values()] }
@@ -107,10 +114,80 @@ export async function localRequest(path, body) {
     const revision = body.revision + 1
     const keys = [...body.layout.added, ...body.layout.rows.flatMap((row) => row.ids)]
     const files = keys.map((key) => {
+      if (cards.get(key).ticket) return cards.get(key)
       const { blob, title, source, type } = cards.get(key)
       return { key, blob, title, source, type }
     })
     store.put({ board: { ...body, revision }, files }, 'draft')
     return { revision }
   })
+}
+
+async function sendImage(c, progress) {
+  const body = new FormData()
+  body.set('image', c.blob, 'card.webp')
+  body.set('title', c.title || '')
+  body.set('imported', '1')
+  try {
+    return await serverRequest('assets/', body)
+  } catch (e) {
+    if (e.status !== 429 || !e.retryAfter) throw e
+    progress.textContent = 'Пауза перед продолжением загрузки, секунд: ' + e.retryAfter
+    await new Promise((resolve) => setTimeout(resolve, 1000 * (e.retryAfter + 1)))
+    return serverRequest('assets/', body)
+  }
+}
+
+export function transfer() {
+  const { name, layout } = structuredClone(data.board)
+  const keys = [...layout.added, ...layout.rows.flatMap((row) => row.ids)]
+  const images = keys.filter((k) => cards.get(k).blob).length
+  if (!data.account) {
+    const login = new URL(data.login, location.href)
+    login.searchParams.set('next', data.base + 'guest/?transfer=1')
+    location.assign(login.href)
+    return
+  }
+  pop(
+    'Сохранить в аккаунт',
+    '<p>Создать личную доску «' +
+      esc(name) +
+      '» в аккаунте <b>' +
+      esc(data.account) +
+      '</b>?</p>' +
+      '<p>Карточек: ' +
+      keys.length +
+      '. Статусы и оценки останутся без изменений. Гостевой черновик сохранится в этом браузере.</p>' +
+      (images
+        ? '<p>Своих изображений: ' +
+          images +
+          '. Они появятся в «Моих загрузках». Уже загруженные файлы останутся там, даже если перенос прервётся.</p>'
+        : '') +
+      '<p role="status"></p>' +
+      ok('Сохранить', btn('close', 'Отмена', '', 'yghost')),
+    async (_a, _n, _button, form) => {
+      const progress = form.querySelector('[role=status]')
+      const submit = form.querySelector('[type=submit]')
+      submit.disabled = true
+      const refs = {}
+      let sent = 0
+      try {
+        for (const k of keys) {
+          const c = cards.get(k)
+          if (c.ticket) refs[k] = c.ticket
+          else {
+            progress.textContent = 'Загрузка изображений · ' + ++sent + ' из ' + images
+            refs[k] = (await sendImage(c, progress)).key
+            if (!form.closest('dialog')?.open) return
+          }
+        }
+        progress.textContent = 'Создаём доску…'
+        const result = await serverRequest('guest/transfer/', { name, layout, refs })
+        location.replace(result.url)
+      } finally {
+        submit.disabled = false
+        progress.textContent = ''
+      }
+    },
+  )
 }

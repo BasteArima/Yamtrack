@@ -394,6 +394,69 @@ class TierListTests(TestCase):
             self.assertIsInstance(boards.library(self.owner, board), list)
 
     @patch("tierlists.views.services.search")
+    def test_guest_catalogue(self, search):
+        """Guests can use short titles without reading or writing personal data."""
+        search.return_value = {"results": [{"media_id": 11, "title": "Test"}]}
+        url = reverse("tierlists:guest_search")
+        for q in ["M", "Up", "P.T."]:
+            card = self.guest.get(url, {"q": q, "type": "game"}).json()["cards"][0]
+            self.assertFalse({"key", "link", "score", "status"}.intersection(card))
+            search.assert_called_with("game", q, 1, "igdb", show_adult_titles=False)
+        for q in ["", "x" * 121, 'a"b']:
+            self.guest.get(url, {"q": q, "type": "game"})
+        self.guest.get(url, {"q": "M", "type": "season"})
+        self.assertEqual(search.call_count, 3)
+        self.assertEqual(Item.objects.count(), 1)
+
+    @patch("tierlists.views.services.search")
+    def test_transfer(self, search):
+        """Only signed catalogue results and own uploads can be transferred."""
+        search.return_value = {"results": [{"media_id": 98, "title": "Other game"}]}
+        hit = self.guest.get(
+            reverse("tierlists:guest_search"), {"q": "Other", "type": "game"}
+        ).json()["cards"][0]
+        url = reverse("tierlists:transfer")
+        asset = self.upload()
+        self.doc["rows"][0]["ids"] = ["i1"]
+        self.doc["added"] = ["a2"]
+        refs = {"i1": hit["ticket"] + "x", "a2": asset["key"]}
+        body = {**self.fields, "refs": refs}
+        self.assertEqual(
+            self.guest.post(url, body, content_type="application/json").status_code, 302
+        )
+        self.assertEqual(self.post(url, body).status_code, 400)
+        refs["i1"] = hit["ticket"]
+        self.assertEqual(self.post(url, body, other=True).status_code, 404)
+        self.assertEqual(Item.objects.count(), 1)
+        result = self.post(url, body).json()
+        saved = TierList.objects.get(owner=self.owner, pk=result["id"])
+        self.assertEqual(saved.kind, "mixed")
+        self.assertFalse(saved.layout["live"])
+        self.assertEqual(saved.layout["added"], [asset["key"]])
+        self.assertEqual(saved.layout["rows"][0]["ids"], [f"i{saved.items.get().pk}"])
+        self.assertEqual(Game.objects.count(), 1)
+        self.assertEqual(self.other.get(result["url"]).status_code, 404)
+
+    @patch("tierlists.views.services.search")
+    @patch.dict("tierlists.limits.BUDGETS", guest_search=1)
+    def test_guest_rate(self, search):
+        """Ignore arbitrary leftmost forwarded values and separate proxy clients."""
+        search.return_value = {"results": []}
+        url = reverse("tierlists:guest_search")
+
+        def find(prefix, client):
+            return self.guest.get(
+                url,
+                {"q": "M", "type": "movie"},
+                HTTP_X_REAL_IP="172.16.0.1",
+                HTTP_X_FORWARDED_FOR=f"{prefix}, {client}, 172.16.0.1",
+            )
+
+        self.assertEqual(find("1.2.3.4", "192.0.2.10").status_code, 200)
+        self.assertEqual(find("5.6.7.8", "192.0.2.10").status_code, 429)
+        self.assertEqual(find("1.2.3.4", "192.0.2.11").status_code, 200)
+
+    @patch("tierlists.views.services.search")
     def test_provider(self, search):
         """Only signed catalogue results become untracked items."""
         search.return_value = {

@@ -1,0 +1,65 @@
+{% extends "users/base.html" %}
+
+{% block title %}
+  Приглашения · Yamtrack
+{% endblock title %}
+
+{% block settings_content %}
+  <div class="bg-[#2a2f35] rounded-lg p-6 space-y-6">
+    <h2 class="text-xl font-semibold">Приглашения</h2>
+    <p class="text-gray-400">Обычная регистрация открыта. Каждая ссылка действует 72 часа для одного нового аккаунта.</p>
+    <form method="post">
+      {% csrf_token %}
+      <button class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 rounded-md"
+              name="action"
+              value="create"
+              type="submit">Создать приглашение</button>
+    </form>
+    {% if token %}
+      <div class="space-y-2">
+        <label for="invite-link">Скопируйте ссылку сейчас. Она показывается один раз.</label>
+        <input id="invite-link"
+               readonly
+               class="w-full bg-[#39404b] rounded-md p-2"
+               value="{% url 'invited_signup' %}#{{ token }}">
+        <button id="copy-invite" class="text-indigo-400" type="button">Скопировать ссылку</button>
+        <script>
+          const linkField = document.getElementById('invite-link')
+          linkField.value = new URL(linkField.value, location.origin).href
+          document.getElementById('copy-invite').onclick = async function () {
+            linkField.select()
+            try {
+              await navigator.clipboard.writeText(linkField.value)
+              this.textContent = 'Скопировано'
+            } catch {
+              this.textContent = 'Скопируйте выделенную ссылку вручную'
+            }
+          }
+        </script>
+      </div>
+    {% endif %}
+    {% for invite in links %}
+      <div class="flex flex-wrap justify-between gap-2 text-sm">
+        <span class="text-gray-400">№ {{ invite.pk }} · {{ invite.created|date:"d.m.Y H:i" }}</span>
+        {% if invite.used %}
+          <span>Использовано · {{ invite.recipient.username|default:"Аккаунт удалён" }}</span>
+        {% elif invite.revoked %}
+          <span>Отозвано</span>
+        {% elif invite.expires <= now %}
+          <span>Срок истёк</span>
+        {% else %}
+          <span>Действует до {{ invite.expires|date:"d.m.Y H:i" }}</span>
+          <form method="post">
+            {% csrf_token %}
+            <button type="submit"
+                    class="text-red-400"
+                    name="revoke"
+                    value="{{ invite.pk }}">Отозвать</button>
+          </form>
+        {% endif %}
+      </div>
+    {% empty %}
+      <p class="text-gray-400">Вы ещё не создавали приглашений.</p>
+    {% endfor %}
+  </div>
+{% endblock settings_content %}

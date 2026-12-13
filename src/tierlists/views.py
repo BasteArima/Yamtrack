@@ -21,10 +21,11 @@ from app.providers import services
 
 from . import assets, boards, sharing
 from .boards import check, text
-from .limits import limited
+from .limits import MAX_IMPORT, limited, reserve
 from .models import Picture, Snapshot, TierAsset, TierList
 
 SALT = "tierlists.search"
+GUEST_SALT = "tierlists.guest"
 MAX_QUERY = 120
 
 
@@ -127,7 +128,17 @@ def home(request):
 @limited
 def guest(request):
     """Only serve the editor shell. Guest files never need a server endpoint."""
-    return page(request, {"guest": True, "links": []})
+    return page(
+        request,
+        {
+            "guest": True,
+            "links": [],
+            "account": request.user.get_username()
+            if request.user.is_authenticated
+            else "",
+            "login": reverse("account_login"),
+        },
+    )
 
 
 def share_summary(snapshot):
@@ -269,14 +280,40 @@ def picture(request, pk):
 @limited
 def search(request):
     """Sign genuine provider results, never let a client set arbitrary Item URLs."""
+    return catalogue(request, public=False)
+
+
+@login_not_required
+@never_cache
+@require_GET
+@limited
+def guest_search(request):
+    """Search the public catalogue without consulting anyone's library."""
+    return catalogue(request, public=True)
+
+
+def catalogue(request, *, public):
+    """Return a bounded subset of provider metadata with scoped signatures."""
     kind = request.GET.get("type")
     query = request.GET.get("q", "").strip()
     if kind not in boards.KINDS or kind == "season" or not 1 <= len(query) <= MAX_QUERY:
         return JsonResponse({"cards": []})
     source = config.get_default_source_name(kind).value
+    if not query.isprintable() or (
+        source == Sources.IGDB and ('"' in query or "\\" in query)
+    ):
+        return JsonResponse(
+            {"error": "Уберите кавычки и специальные символы."}, status=400
+        )
+    if public and source == Sources.ANILIST:
+        return JsonResponse({"error": "Этот каталог доступен после входа."}, status=403)
     try:
         results = services.search(
-            kind, query, 1, source, show_adult_titles=request.user.show_adult_titles
+            kind,
+            query,
+            1,
+            source,
+            show_adult_titles=False if public else request.user.show_adult_titles,
         )
     except (services.ProviderAPIError, requests.RequestException, ValueError, KeyError):
         return JsonResponse({"error": "Каталог временно недоступен."}, status=502)
@@ -296,11 +333,30 @@ def search(request):
             "title": str(row.get("title") or ident)[:500],
             "image": str(row.get("image") or ""),
         }
+        if len(fields["image"]) > Item._meta.get_field("image").max_length:
+            fields["image"] = ""
         card = boards.item_data(Item(**fields))
         card["year"] = row.get("release_year") or ""
-        card["ticket"] = signing.dumps([request.user.pk, fields], salt=SALT)
+        if public:
+            card.pop("link")
+            card.pop("key")
+            card["ticket"] = signing.dumps(fields, salt=GUEST_SALT, compress=True)
+        else:
+            card["ticket"] = signing.dumps([request.user.pk, fields], salt=SALT)
         cards.append(card)
     return JsonResponse({"cards": cards})
+
+
+def resolve_item(fields):
+    """Only call with verified provider fields."""
+    item, _ = Item.objects.get_or_create(
+        source=fields["source"],
+        media_type=fields["media_type"],
+        media_id=fields["media_id"],
+        defaults={"title": fields["title"], "image": fields["image"]},
+    )
+    item.ensure_poster_cached()
+    return item
 
 
 @api
@@ -311,15 +367,62 @@ def pick(request, data, pk):
     uid, fields = signing.loads(text(data.get("ticket"), 8000), salt=SALT, max_age=3600)
     check(uid == request.user.pk and fields["source"] != Sources.MANUAL)
     check(board.kind in ("mixed", "custom", fields["media_type"]))
-    item, _ = Item.objects.get_or_create(
-        source=fields["source"],
-        media_type=fields["media_type"],
-        media_id=fields["media_id"],
-        defaults={"title": fields["title"], "image": fields["image"]},
-    )
+    item = resolve_item(fields)
     board.items.add(item)
-    item.ensure_poster_cached()
     return boards.item_data(item)
+
+
+@api
+@transaction.atomic
+def transfer(request, data):
+    """Import one local draft without adding tracking records or trusting local ids."""
+    user = request.user
+    layout = boards.clean_layout(data.get("layout"))
+    refs = data.get("refs")
+    keys = boards.references(layout)
+    check(not layout["excluded"] and len(keys) <= MAX_IMPORT)
+    check(isinstance(refs, dict) and set(keys) == set(refs))
+    reserve(user, TierList)
+    mapped = {}
+    items = set()
+    uploads = set()
+    for key in keys:
+        value = text(refs[key], 8000)
+        if key.startswith("i"):
+            fields = signing.loads(value, salt=GUEST_SALT)
+            item = resolve_item(fields)
+            check(item.pk not in items)
+            items.add(item.pk)
+            mapped[key] = f"i{item.pk}"
+        else:
+            check(boards.KEY.fullmatch(value) and value.startswith("a"))
+            asset = TierAsset.objects.select_for_update().get(
+                owner=user, pk=int(value[1:])
+            )
+            if asset.pk in uploads:
+                reserve(user, TierAsset)
+                asset.pk = None
+                asset.save(force_insert=True)
+            uploads.add(asset.pk)
+            mapped[key] = f"a{asset.pk}"
+    for row in layout["rows"]:
+        row["ids"] = [mapped[k] for k in row["ids"]]
+    layout.update(
+        added=[mapped[k] for k in layout["added"]],
+        statuses=[],
+        live=False,
+        ratings=False,
+        query="",
+    )
+    board = TierList.objects.create(
+        owner=user,
+        kind="mixed",
+        title=text(data.get("name"), 100, required=True),
+        layout=layout,
+    )
+    board.items.add(*items)
+    board.assets.set(uploads)
+    return summary(board)
 
 
 @api

@@ -136,10 +136,10 @@ function draw() {
 <select aria-label="Источник карточек" id="tray-tab">${options(sources, tab)}</select>
 <div class="tray-actions">${btn('upload', 'Загрузить', 'upload')}${hasUploads ? btn('export', 'Экспорт', 'download') : ''}${data.guest ? '' : tool('filter', 'funnel', 'Статусы и обновление библиотеки')}${tool('sort', 'arrows-up-down', 'Сортировка')}</div></div>
 <div class="yzone" data-zone="-1"></div></section>`
-  main.innerHTML = `<div class="ycrumb">${data.guest ? 'Гостевой режим · Файлы остаются на устройстве. Очистка данных сайта удалит черновик.' : back + icon('chevron-right') + types[board.type]}</div>
+  main.innerHTML = `<div class="ycrumb">${data.guest ? 'Гостевой режим · Черновик хранится в этом браузере. В одной доске можно сочетать разные типы медиа.' : back + icon('chevron-right') + types[board.type]}</div>
 <div class="yflex"><div class="ytitle"><h2>${esc(board.name)}</h2>${tool('rename', 'edit', 'Изменить название')}</div>
 <div class="ygroup tools">${tool('undo', 'circle-spinning-counter-clockwise', 'Отменить (Ctrl+Z)')}${tool('redo', 'circle-spinning-clockwise', 'Повторить (Ctrl+Y)')}
-${data.guest ? '' : btn('auto', 'По оценкам', 'wand')}${btn('png', 'PNG', 'download')}${data.guest ? '' : btn('share', 'Поделиться', 'link', 'yb yac')}${tool('settings', 'settings', 'Настройки доски')}</div></div>
+${data.guest ? '' : btn('auto', 'По оценкам', 'wand')}${btn('png', 'PNG', 'download')}${data.guest ? btn('transfer', 'Сохранить в аккаунт', 'save', 'yb yac') : btn('share', 'Поделиться', 'link', 'yb yac')}${tool('settings', 'settings', 'Настройки доски')}</div></div>
 <div class="yflex yinfo"><div class="ygroup yminor">${data.guest ? '' : `<button class="yaccess" data-action="access" title="Управление доступом">${icon(shared ? 'link' : 'padlock')}${shared ? 'Доступ по ссылке (' + shared + ')' : 'Только я'}${icon('chevron-down')}</button> ·`}<span>Распределено ${zones.size} из ${zones.size + pool().length}</span></div>
 <button class="yminor" id="tier-save" data-action="sync" aria-live="polite"></button></div>
 <div class="${side && !hidden ? 'yright' : 'ybelow'}"><div>${boardHTML(d)}
@@ -452,6 +452,10 @@ async function actions(a, n, button) {
       await flush()
       sharing(board, draw)
       break
+    case 'transfer':
+      await flush()
+      ;(await import('./guest.js')).transfer()
+      break
     case 'png':
       button.disabled = true
       try {
@@ -515,7 +519,11 @@ export function start() {
   begin(draw)
   onAction(main, actions)
   initUploads(place)
-  if (!data.guest) initSearch(choose, place, zonesFor)
+  initSearch(choose, place, zonesFor)
+  if (data.guest && data.account && new URLSearchParams(location.search).get('transfer') === '1') {
+    history.replaceState(null, '', location.pathname)
+    import('./guest.js').then((guest) => guest.transfer())
+  }
   function zonesFor(k) {
     return board.layout.rows[zones.get(k)]?.name
   }

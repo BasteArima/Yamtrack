@@ -102,6 +102,9 @@ export function notify(msg, delay = 4100) {
 }
 export async function request(path, body, signal) {
   if (data.guest) return (await import('./guest.js')).localRequest(path, body)
+  return serverRequest(path, body, signal)
+}
+export async function serverRequest(path, body, signal) {
   const init = { signal, headers: { Accept: 'application/json' }, cache: 'no-store' }
   if (body !== undefined) {
     init.method = 'POST'
@@ -118,6 +121,7 @@ export async function request(path, body, signal) {
   if (!res.ok) {
     const e = new Error(json.error || `Не удалось выполнить действие (HTTP ${res.status}).`)
     e.status = res.status
+    e.retryAfter = Number(res.headers.get('Retry-After'))
     throw e
   }
   return json
