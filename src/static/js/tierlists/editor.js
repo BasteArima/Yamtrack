@@ -77,12 +77,16 @@ export function boardHTML(layout, readonly = false) {
     .join('')}</div>`
 }
 
+function inLibrary(card) {
+  return card?.status && (board.type === 'mixed' || board.type === 'custom' || card.type === board.type)
+}
 function pool() {
   const d = board.layout
   const ids = new Set(d.added)
   if (d.live)
     for (const c of cards.values()) {
       if (
+        inLibrary(c) &&
         d.statuses.includes(c.status) &&
         !zones.has(c.key) &&
         c.title.toLowerCase().includes(d.query.toLowerCase())
@@ -97,7 +101,7 @@ function trayCards() {
     tab === 'pool'
       ? pool()
       : [...cards.keys()].filter(
-          (k) => !zones.has(k) && (tab === 'uploads' ? k.startsWith('a') : !!cards.get(k).status),
+          (k) => !zones.has(k) && (tab === 'uploads' ? k.startsWith('a') : inLibrary(cards.get(k))),
         )
   const found = list.filter(
     (k) => !query || caption(cards.get(k)).toLowerCase().includes(query.toLowerCase()),
@@ -174,7 +178,7 @@ function place(keys, target = -1, before) {
     d.added = d.added.filter((k) => !set.has(k))
     d.excluded = d.excluded.filter((k) => !set.has(k))
     if (target === -2) {
-      d.excluded.push(...keys.filter((k) => !!cards.get(k)?.status && d.live))
+      d.excluded.push(...keys.filter((k) => inLibrary(cards.get(k)) && d.live))
       return
     }
     const list = target < 0 ? d.added : d.rows[target].ids

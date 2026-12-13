@@ -11,7 +11,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 from PIL import Image
 
-from app.models import Game, Item, Status
+from app.models import Game, Item, Movie, Status
 from lists.models import CustomList
 
 from . import boards
@@ -530,6 +530,69 @@ class TierListTests(TestCase):
         self.assertEqual(find("1.2.3.4", "192.0.2.10").status_code, 200)
         self.assertEqual(find("5.6.7.8", "192.0.2.10").status_code, 429)
         self.assertEqual(find("1.2.3.4", "192.0.2.11").status_code, 200)
+
+    def test_other_library_category(self):
+        """Only explicit picks join the board and keep their original scores."""
+        film = Item.objects.create(
+            media_id="21", media_type="movie", source="tmdb", title="Film"
+        )
+        other = Item.objects.create(
+            media_id="22", media_type="movie", source="tmdb", title="Other"
+        )
+        Movie.objects.bulk_create(
+            [
+                Movie(user=self.owner, item=film, status=Status.COMPLETED, score=8.5),
+                Movie(user=self.friend, item=other, status=Status.COMPLETED, score=7),
+            ]
+        )
+        url = self.url + "library/"
+        self.assertEqual(self.other.get(url, {"type": "movie"}).status_code, 404)
+        self.assertEqual(self.client.get(url, {"type": "bogus"}).status_code, 404)
+        films = self.client.get(url, {"type": "movie"}).json()["cards"]
+        self.assertEqual([x["title"] for x in films], ["Film"])
+        self.assertEqual(len(self.client.get(url).json()["cards"]), 1)
+        self.doc["added"] = [f"i{other.pk}"]
+        self.assertEqual(self.post(self.save_url, self.fields).status_code, 400)
+        self.doc["added"] = [films[0]["key"]]
+        self.assertEqual(self.post(self.save_url, self.fields).status_code, 200)
+        self.board.refresh_from_db()
+        self.assertEqual(self.board.kind, "game")
+        self.assertTrue(self.board.layout["live"])
+        self.assertEqual(self.board.layout["statuses"], ["Completed"])
+        cards = self.client.get(url).json()["cards"]
+        self.assertEqual(len(cards), 2)
+        self.assertEqual(
+            float(next(c for c in cards if c["type"] == "movie")["score"]), 8.5
+        )
+
+    @patch("tierlists.views.services.search")
+    def test_cross_category_hit(self, search):
+        """A signed movie can be ranked on a game board without starting tracking."""
+        search.return_value = {
+            "results": [{"media_id": 98, "title": "Film", "image": ""}]
+        }
+        hit = self.client.get("/tiers/search/", {"q": "Film", "type": "movie"}).json()[
+            "cards"
+        ][0]
+        ticket = {"ticket": hit["ticket"]}
+        self.assertEqual(
+            self.post(self.url + "pick/", ticket, other=True).status_code, 404
+        )
+        other_board = boards.create(self.friend, self.fields)
+        self.assertEqual(
+            self.post(
+                reverse("tierlists:pick", args=[other_board.pk]), ticket, other=True
+            ).status_code,
+            400,
+        )
+        added = self.post(self.url + "pick/", ticket).json()
+        self.doc["rows"][0]["ids"] = [added["key"]]
+        self.assertEqual(self.post(self.save_url, self.fields).status_code, 200)
+        self.assertEqual(
+            self.client.get(self.url).context["initial"]["board"]["type"], "game"
+        )
+        self.assertEqual(self.board.items.get().media_type, "movie")
+        self.assertFalse(Movie.objects.exists())
 
     @patch("tierlists.views.services.search")
     def test_provider(self, search):

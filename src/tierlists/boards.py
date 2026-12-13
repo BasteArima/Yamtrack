@@ -1,6 +1,7 @@
 """Domain rules for versioned tier lists and library suggestions."""
 
 import re
+from collections import defaultdict
 from itertools import chain
 
 from django.apps import apps
@@ -96,7 +97,7 @@ def references(layout):
     ]
 
 
-def tracked(user, kind):
+def tracked(user, kind, *, ids=None):
     """Collect the latest entry per title without running progress properties."""
     result = {}
     kinds = KINDS if kind in ("mixed", "custom") else [kind]
@@ -105,11 +106,10 @@ def tracked(user, kind):
         fields = ["item_id", "status", "score", "created_at"]
         if media_type not in ("tv", "season"):
             fields.extend(["end_date", "progress"])
-        entries = (
-            model.objects.filter(user=user)
-            .order_by("-created_at", "-pk")
-            .values(*fields)
-        )
+        entries = model.objects.filter(user=user)
+        if ids is not None:
+            entries = entries.filter(item_id__in=ids)
+        entries = entries.order_by("-created_at", "-pk").values(*fields)
         for record in entries:
             result.setdefault(record["item_id"], record)
     return result
@@ -163,11 +163,36 @@ def asset_data(asset):
     }
 
 
+def tracked_items(user, items):
+    """Resolve the user's own metadata for specific titles across categories."""
+    groups = defaultdict(list)
+    for item in items:
+        if item.media_type in KINDS:
+            groups[item.media_type].append(item.pk)
+    records = {}
+    for kind, ids in groups.items():
+        records.update(tracked(user, kind, ids=ids))
+    return records
+
+
+def search_library(user, kind):
+    """Load another category on demand, separate from the board's live pool."""
+    records = tracked(user, kind)
+    items = Item.objects.in_bulk(records)
+    return [item_data(items[i], record) for i, record in records.items() if i in items]
+
+
 def library(user, board):
     """Provide suggestions plus any retained references from older edits."""
     records = tracked(user, board.kind)
     ids = set(records) | set(board.items.values_list("pk", flat=True))
     items = Item.objects.in_bulk(sorted(ids))
+    if board.kind in KINDS:
+        records.update(
+            tracked_items(
+                user, (item for item in items.values() if item.media_type != board.kind)
+            )
+        )
     assets = TierAsset.objects.filter(owner=user).order_by("-pk")
     return [
         *[item_data(items[i], record) for i, record in records.items() if i in items],
@@ -187,7 +212,9 @@ def attach(board, layout, *, source=None):
     )
     known = set((source or board).items.values_list("pk", flat=True))
     if items - known:
-        check((items - known).issubset(tracked(board.owner, board.kind)))
+        # A manual selection may be from any of the owner's libraries.
+        new = Item.objects.filter(pk__in=items - known).only("pk", "media_type")
+        check((items - known).issubset(tracked_items(board.owner, new)))
     # Keep previously authorized provider hits so redo works after an undo.
     if items:
         board.items.add(*(items if source else items - known))
