@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% load static app_tags i18n %}
+
+{% block title %}
+  {{ initial.board.name|default:"Тир-листы" }} · Yamtrack
+{% endblock title %}
+
+{% block extra_head %}
+  <link rel="stylesheet"
+        href="{% static 'css/tierlists.css' %}{% get_static_file_mtime 'css/tierlists.css' %}">
+{% endblock extra_head %}
+
+{% block sidebar_utilities %}
+  {% if request.user.is_authenticated %}{{ block.super }}{% endif %}
+{% endblock sidebar_utilities %}
+
+{% block sidebar_logout %}
+  {% if request.user.is_authenticated %}{{ block.super }}{% endif %}
+{% endblock sidebar_logout %}
+
+{% block search_bar %}
+  {% if initial.shared %}
+    <strong>{{ initial.shared.name|truncatechars:50 }}</strong>
+    {% if not request.user.is_authenticated %}
+      <a class="px-4"
+         href="{% url 'account_login' %}?next={{ request.path|urlencode }}">{% trans "Sign In" %}</a>
+    {% endif %}
+  {% else %}
+    <div class="yt w-full max-w-2xl">
+      <div class="yfind">
+        {% include "app/icons/magnifying-glass.svg" %}
+        <input id="global-search"
+               type="search"
+               autocomplete="off"
+               maxlength="120"
+               aria-label="Поиск">
+        <span id="search-type"></span>
+        <div class="yhits" hidden></div>
+      </div>
+    </div>
+  {% endif %}
+{% endblock search_bar %}
+
+{% block content %}
+  <div class="yt" id="tiers">
+    <div class="ymain"></div>
+    <dialog class="ydlg" aria-labelledby="dialog-heading"></dialog>
+    <div id="tier-notice" role="status" hidden></div>
+    <div hidden>
+      {% csrf_token %}
+      <input id="tier-files"
+             type="file"
+             accept="image/png,image/jpeg,image/webp"
+             multiple>
+    </div>
+    <template id="tier-icons">
+      <span data-icon="plus">{% include "app/icons/plus.svg" %}</span>
+      <span data-icon="grid">{% include "app/icons/grid.svg" %}</span>
+      <span data-icon="chevron-right">{% include "app/icons/chevron-right.svg" %}</span>
+      <span data-icon="edit">{% include "app/icons/edit.svg" %}</span>
+      <span data-icon="sidebar">{% include "app/icons/sidebar.svg" %}</span>
+      <span data-icon="trashcan">{% include "app/icons/trashcan.svg" %}</span>
+      <span data-icon="arrow">{% include "app/icons/right-arrow.svg" %}</span>
+      <span data-icon="arrows-up-down">{% include "app/icons/arrows-up-down.svg" %}</span>
+      <span data-icon="chevron-up">{% include "app/icons/chevron-up.svg" %}</span>
+      <span data-icon="chevron-down">{% include "app/icons/chevron-down.svg" %}</span>
+      <span data-icon="chevron-left">{% include "app/icons/chevron-left.svg" %}</span>
+      <span data-icon="padlock">{% include "app/icons/padlock.svg" %}</span>
+      <span data-icon="star">{% include "app/icons/star.svg" %}</span>
+      <span data-icon="image">{% include "app/icons/image.svg" %}</span>
+      <span data-icon="upload">{% include "app/icons/import.svg" %}</span>
+      <span data-icon="download">{% include "app/icons/download.svg" %}</span>
+      <span data-icon="link">{% include "app/icons/link.svg" %}</span>
+      <span data-icon="external-link">{% include "app/icons/external-link.svg" %}</span>
+      <span data-icon="copy">{% include "app/icons/copy.svg" %}</span>
+      <span data-icon="x">{% include "app/icons/x.svg" %}</span>
+      <span data-icon="checkmark">{% include "app/icons/checkmark.svg" %}</span>
+      <span data-icon="ellipsis">{% include "app/icons/ellipsis.svg" %}</span>
+      <span data-icon="funnel">{% include "app/icons/funnel.svg" %}</span>
+      <span data-icon="settings">{% include "app/icons/settings.svg" %}</span>
+      <span data-icon="search">{% include "app/icons/magnifying-glass.svg" %}</span>
+      <span data-icon="circle-spinning-clockwise">{% include "app/icons/circle-spinning-clockwise.svg" %}</span>
+      <span data-icon="circle-spinning-counter-clockwise">
+        {% include "app/icons/circle-spinning-counter-clockwise.svg" %}
+      </span>
+      <span data-icon="eye">{% include "app/icons/eye.svg" %}</span>
+      <span data-icon="eye-closed">{% include "app/icons/eye-closed.svg" %}</span>
+      <span data-icon="clock">{% include "app/icons/clock.svg" %}</span>
+      <span data-icon="list">{% include "app/icons/list.svg" %}</span>
+      <span data-icon="info">{% include "app/icons/info.svg" %}</span>
+      <span data-icon="save">{% include "app/icons/save.svg" %}</span>
+      <span data-icon="folder-plus">{% include "app/icons/folder-plus.svg" %}</span>
+      {% for kind in initial.types %}
+        <span data-icon="{{ kind }}">{% icon kind False %}</span>
+      {% endfor %}
+    </template>
+    {{ initial|json_script:"tier-data" }}
+  </div>
+{% endblock content %}
+
+{% block js %}
+  {# Give relative JS imports the same cache invalidation as the entry point. #}
+  <script type="importmap">
+    {"imports": {
+      {% for module in modules %}
+        {% with path="js/tierlists/"|add:module|add:".js" %}
+          "{% static path %}": "{% static path %}{% get_static_file_mtime path %}"{% if not forloop.last %},{% endif %}
+        {% endwith %}
+      {% endfor %}
+    }}
+  </script>
+  <script type="module"
+          src="{% static 'js/tierlists/index.js' %}{% get_static_file_mtime 'js/tierlists/index.js' %}"></script>
+{% endblock js %}

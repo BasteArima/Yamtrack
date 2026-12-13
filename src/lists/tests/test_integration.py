@@ -55,7 +55,7 @@ class IntegrationTest(StaticLiveServerTestCase):
     def test_flow(self):
         """Test the flow of adding an item to a list and editing the list."""
         # Create list
-        self.page.get_by_role("link", name="Lists").click()
+        self.page.get_by_role("link", name="Lists", exact=True).click()
         self.page.get_by_role("button", name="New List").click()
         expect(self.page.locator("h2")).to_contain_text("Create New List")
         self.page.locator("#id_name").click()
@@ -80,7 +80,7 @@ class IntegrationTest(StaticLiveServerTestCase):
         self.page.locator("#lists-anime-437").get_by_role("button").first.click()
 
         # Edit list
-        self.page.get_by_role("link", name="Lists").click()
+        self.page.get_by_role("link", name="Lists", exact=True).click()
         expect(
             self.page.locator("#lists-grid div").filter(has_text="T 1 item").nth(1),
         ).to_be_visible()

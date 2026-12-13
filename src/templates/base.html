@@ -178,6 +178,18 @@
                     </a>
                   </li>
 
+                  <li>
+                    <a href="{% url 'tierlists:home' %}"
+                       class="flex items-center space-x-3 px-4 py-2 rounded-md transition-colors duration-200 text-sm {% if request.resolver_match.namespace == 'tierlists' %}text-white bg-[#2c3136]{% else %}text-gray-400 hover:text-white hover:bg-[#23272b]{% endif %}">
+                      {% if request.resolver_match.namespace == 'tierlists' %}
+                        {% include "app/icons/grid.svg" with classes="w-5 h-5 text-indigo-400" %}
+                      {% else %}
+                        {% include "app/icons/grid.svg" with classes="w-5 h-5" %}
+                      {% endif %}
+                      <span>{% if LANGUAGE_CODE == 'ru' %}Тир-листы{% else %}Tier lists{% endif %}</span>
+                    </a>
+                  </li>
+
                   {% url 'calendar' as calendar_url %}
                   <li>
                     <a href="{{ calendar_url }}"

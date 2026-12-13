@@ -36,6 +36,13 @@
       </div>
 
       <div class="flex gap-2 flex-wrap">
+        {% if request.user == target_user and media_type != "episode" %}
+          <a :href="'{% url 'tierlists:home' %}?new={{ media_type }}&status=' + encodeURIComponent(status) + '&q=' + encodeURIComponent(search)"
+             class="flex items-center px-4 py-2 bg-[#39404b] rounded-md hover:bg-[#454d5a] transition-colors">
+            {% include "app/icons/plus.svg" with classes="w-4 h-4 mr-2" %}
+            {% if LANGUAGE_CODE == 'ru' %}Тир-лист из выборки{% else %}Create tier list{% endif %}
+          </a>
+        {% endif %}
         <!-- Filter by Status -->
         <div class="relative" x-data="{ open: false }">
           <button class="flex items-center px-4 py-2 bg-[#39404b] rounded-md hover:bg-[#454d5a] transition-colors cursor-pointer"

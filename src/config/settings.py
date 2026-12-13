@@ -119,6 +119,7 @@ INSTALLED_APPS = [
     "events",
     "integrations",
     "lists",
+    "tierlists",
     "users",
     "debug_toolbar",
     "django_celery_beat",
