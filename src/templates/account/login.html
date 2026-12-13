@@ -35,6 +35,11 @@
     {% include "socialaccount/snippets/login.html" with page_layout="entrance" %}
   {% endif %}
 
+  <div class="mt-6 text-center">
+    <a class="text-indigo-400 hover:text-indigo-300"
+       href="{% url 'tierlists:guest' %}">Создать тир-лист без входа</a>
+  </div>
+
   {% if not SOCIALACCOUNT_ONLY and REGISTRATION %}
     <div class="mt-6 text-center">
       <p class="text-gray-400">

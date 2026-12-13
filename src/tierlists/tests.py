@@ -74,6 +74,81 @@ class TierListTests(TestCase):
         self.assertEqual(result.status_code, 200)
         return result.json()
 
+    def test_guest_entry(self):
+        """Guests and signed-in users can find the editor without creating a board."""
+        self.assertContains(
+            self.guest.get(reverse("account_login")), reverse("tierlists:guest")
+        )
+        self.assertFalse(
+            self.other.get(reverse("tierlists:home")).context["initial"]["manageGuests"]
+        )
+        self.assertEqual(
+            self.guest.post(
+                reverse("tierlists:guest_links"), {"action": "create"}
+            ).status_code,
+            302,
+        )
+        self.assertEqual(
+            self.post(
+                reverse("tierlists:guest_links"), {"action": "create"}
+            ).status_code,
+            403,
+        )
+
+    @patch("tierlists.views.services.search")
+    @patch.dict("tierlists.limits.BUDGETS", guest_search=1, fast_search=2)
+    def test_guest_links(self, search):
+        """Scope reusable links to search, separate quotas and enforce revocation."""
+        self.owner.is_superuser = True
+        self.owner.save(update_fields=["is_superuser"])
+        endpoint = reverse("tierlists:guest_links")
+        verify = reverse("tierlists:guest_access")
+        url = reverse("tierlists:guest_search")
+        self.assertTrue(
+            self.client.get(reverse("tierlists:home")).context["initial"][
+                "manageGuests"
+            ]
+        )
+        link = self.post(endpoint, {"action": "create", "label": "Tester"}).json()[
+            "links"
+        ][0]
+        self.assertEqual(
+            self.post(endpoint, {"action": "list"}).json()["links"], [link]
+        )
+        self.assertEqual(link["name"], "Tester")
+        self.assertEqual(
+            self.post(endpoint, {"action": "list"}, other=True).status_code, 403
+        )
+        self.friend.is_superuser = True
+        self.friend.save(update_fields=["is_superuser"])
+        revoke = {"action": "revoke", "id": link["id"]}
+        self.assertEqual(
+            self.post(endpoint, {"action": "list"}, other=True).json()["links"], []
+        )
+        self.assertEqual(self.post(endpoint, revoke, other=True).status_code, 404)
+        key = link["url"].split("#fast=")[1]
+        guest = Client(REMOTE_ADDR="192.0.2.44")
+        header = {"HTTP_X_GUEST_KEY": key}
+        self.assertTrue(guest.get(verify, **header).json()["fast"])
+        self.assertFalse(guest.get(verify, {"fast": key}).json()["fast"])
+        self.assertEqual(
+            guest.get(reverse("tierlists:home"), **header).status_code, 302
+        )
+        self.assertEqual(
+            guest.post(reverse("tierlists:transfer"), {}, **header).status_code, 302
+        )
+        search.return_value = {"results": []}
+        query = {"q": "M", "type": "movie"}
+        self.assertEqual(guest.get(url, query).status_code, 200)
+        self.assertEqual(guest.get(url, query).status_code, 429)
+        self.assertEqual(guest.get(url, query, **header).status_code, 200)
+        self.assertEqual(guest.get(url, query, **header).status_code, 200)
+        self.assertEqual(guest.get(url, query, **header).status_code, 429)
+        self.assertEqual(self.post(endpoint, revoke).json()["links"], [])
+        self.assertFalse(guest.get(verify, **header).json()["fast"])
+        self.assertEqual(guest.get(url, query, **header).status_code, 410)
+        self.assertEqual(search.call_count, 3)
+
     def test_guest(self):
         """Guests receive an empty shell and cannot upload or create server data."""
         page = self.guest.get("/tiers/guest/")

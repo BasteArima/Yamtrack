@@ -90,12 +90,16 @@ export function initSearch(choose, place, zone) {
       render(
         subset,
         [],
-        data.guest ? 'Выберите тип справа. Для коротких названий нажмите Enter или лупу.' : '',
+        data.fastKey
+          ? 'Выберите тип справа. Поиск начнётся с первого символа.'
+          : data.guest
+            ? 'Выберите тип справа. Для коротких названий нажмите Enter или лупу.'
+            : '',
       )
       return
     }
     const short = data.guest && [...q].length < 3
-    if (short && explicit !== true) {
+    if (short && !data.fastKey && explicit !== true) {
       awaitingQuery = true
       render(subset, [], 'Чтобы найти «' + q + '», нажмите Enter или лупу.')
       return
@@ -110,6 +114,7 @@ export function initSearch(choose, place, zone) {
             (data.guest ? 'guest/search/?' : 'search/?') + new URLSearchParams({ q, type: media }),
             undefined,
             task.signal,
+            data.fastKey,
           )
           if (task.signal.aborted) return
           const match = (c) =>
@@ -131,10 +136,16 @@ export function initSearch(choose, place, zone) {
               : '',
           )
         } catch (e) {
+          if (!task.signal.aborted && e.status === 410 && data.fastKey) {
+            const guest = await import('./guest.js')
+            guest.ordinarySearch(e.message)
+            results()
+            return
+          }
           if (!task.signal.aborted) render(subset, [], e.message)
         }
       },
-      explicit === true ? 0 : data.guest ? 500 : 300,
+      explicit === true || data.fastKey ? 0 : data.guest ? 500 : 300,
     )
   }
   onAction(hit, async (a, n) => {

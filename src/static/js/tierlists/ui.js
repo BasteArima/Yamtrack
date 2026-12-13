@@ -104,8 +104,9 @@ export async function request(path, body, signal) {
   if (data.guest) return (await import('./guest.js')).localRequest(path, body)
   return serverRequest(path, body, signal)
 }
-export async function serverRequest(path, body, signal) {
+export async function serverRequest(path, body, signal, guestKey) {
   const init = { signal, headers: { Accept: 'application/json' }, cache: 'no-store' }
+  if (guestKey) init.headers['X-Guest-Key'] = guestKey
   if (body !== undefined) {
     init.method = 'POST'
     init.headers['X-CSRFToken'] = $('#tiers input[name=csrfmiddlewaretoken]').value

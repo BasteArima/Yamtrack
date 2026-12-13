@@ -3,6 +3,7 @@
 from functools import wraps
 from ipaddress import ip_address
 from time import time
+from uuid import UUID
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -12,7 +13,7 @@ from django.db.models.functions import Length
 from django.http import JsonResponse
 from django.utils.crypto import salted_hmac
 
-from .models import Picture, Snapshot, TierAsset, TierList
+from .models import GuestLink, Picture, Snapshot, TierAsset, TierList
 
 MAX_ASSETS = 2000
 MAX_BOARDS = 200
@@ -39,6 +40,9 @@ BUDGETS = {
     "guest": 300,
     "transfer": 10,
     "guest_search": 30,
+    "fast_search": 180,
+    "guest_access": 300,
+    "manage_guests": 60,
 }
 
 
@@ -65,6 +69,21 @@ def over_budget(key, maximum):
     return not cache.add(key, 1, MINUTE + 1) and cache.incr(key) > maximum
 
 
+def fast_link(request):
+    """Check the capability on each use, including after an admin loses access."""
+    try:
+        token = UUID(request.headers.get("X-Guest-Key", ""))
+    except ValueError:
+        return None
+    return (
+        GuestLink.objects.filter(
+            token=token, issuer__is_active=True, issuer__is_superuser=True
+        )
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+
 def limited(view):
     """Use per-account limits, plus a shared ceiling for unauthenticated views."""
 
@@ -74,6 +93,13 @@ def limited(view):
         key = request.user.pk or "public"
         if name.endswith("picture") and request.GET.get("full"):
             name = "full"
+        if name == "guest_search" and "X-Guest-Key" in request.headers:
+            key = fast_link(request)
+            if not key:
+                return JsonResponse(
+                    {"error": "Ссылка для друзей недействительна."}, status=410
+                )
+            name = "fast_search"
         maximum = BUDGETS.get(name, 240)
         if name == "full":
             maximum = 2000 if request.user.pk else 500
@@ -82,8 +108,10 @@ def limited(view):
         if public_search:
             key = salted_hmac("tiers.search", guest_address(request)).hexdigest()
         bucket = f"tiers:{name}:{key}:{now // MINUTE}"
+        global_limit = {"guest_search": 180, "fast_search": 360}.get(name)
         if over_budget(bucket, maximum) or (
-            public_search and over_budget(f"tiers:catalog:{now // MINUTE}", 180)
+            global_limit
+            and over_budget(f"tiers:catalog:{name}:{now // MINUTE}", global_limit)
         ):
             response = JsonResponse(
                 {"error": "Слишком много запросов. Повторите через минуту."},
@@ -112,6 +140,12 @@ def check_storage(user):
 def reserve(user, model):
     """Serialize checks with inserts in the caller's transaction."""
     get_user_model().objects.select_for_update().only("pk").get(pk=user.pk)
+    if (
+        model is GuestLink
+        and GuestLink.objects.filter(issuer=user).count() >= MAX_LINKS
+    ):
+        message = f"Отзовите одну из {MAX_LINKS} ссылок для друзей."
+        raise ValidationError(message)
     if model is TierList and TierList.objects.filter(owner=user).count() >= MAX_BOARDS:
         message = f"Достигнут лимит в {MAX_BOARDS} досок."
         raise ValidationError(message)

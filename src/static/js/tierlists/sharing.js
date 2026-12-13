@@ -65,6 +65,45 @@ export function exportUploads() {
 function shareUrl(l) {
   return new URL(l.url, location.href).href
 }
+export async function guestLinks() {
+  const endpoint = 'guest/links/'
+  const url = data.base + 'guest/'
+  const publicLink = `<div class="shareLink"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Открыть редактор ${icon('external-link')}<small>Обычная ссылка · без регистрации</small></a>${btn('public', 'Копировать', 'copy')}</div>`
+  const info =
+    '<p>Каждый собирает свой тир-лист в браузере. Ваши доски и библиотека остаются закрытыми.</p>'
+  const initial = data.manageGuests ? await request(endpoint, { action: 'list' }) : {}
+  function show({ links }) {
+    const friends = links
+      ? `<hr><b>Ссылки для друзей</b>
+    <p>Поиск с первого символа без паузы. Ссылкой можно пользоваться до отзыва. Быстрый поиск доступен каждому, кто её получит.</p>
+    <label for="guest-label">Название для вас</label>
+    <input id="guest-label" type="text" name="label" maxlength="60" placeholder="Например, для Лёши · необязательно">
+    ${ok('Создать ссылку для друзей')}
+    ${links.map((link, n) => `<div class="shareLink"><a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.name)} ${icon('external-link')}<small>Создана ${new Date(link.created).toLocaleString('ru', { dateStyle: 'short', timeStyle: 'short' })}</small></a>${tool('copy:' + n, 'copy', 'Копировать ссылку')}${tool('revoke:' + n, 'trashcan', 'Отозвать ссылку')}</div>`).join('')}`
+      : ''
+    pop('Гостевой режим', info + publicLink + friends, async (action, n, button, form) => {
+      if (action === 'public') return copyLink(new URL(url, location.href).href)
+      if (!links) return
+      if (action === 'copy') return copyLink(shareUrl(links[n]))
+      if (
+        action === 'revoke' &&
+        !confirm('Отозвать ссылку «' + links[n].name + '»? Друзья смогут продолжить с обычным поиском.')
+      )
+        return
+      const result = await request(
+        endpoint,
+        action === 'revoke'
+          ? { action, id: links[n].id }
+          : { action: 'create', label: form.elements.label.value.trim() },
+      )
+      if (form.isConnected && dialog.open) {
+        show(result)
+        if (action === 'ok') $('button[data-action="copy:0"]', dialog)?.focus()
+      }
+    })
+  }
+  show(initial)
+}
 function links() {
   return data.links
     .map(
