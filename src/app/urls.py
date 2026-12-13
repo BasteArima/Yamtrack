@@ -64,12 +64,27 @@ urlpatterns = [
         name="screenshots_modal",
     ),
     path(
+        "screenshots_modal/<source:source>/<media_type:media_type>/<str:media_id>/<int:season_number>",
+        views.screenshots_modal,
+        name="screenshots_modal",
+    ),
+    path(
         "screenshots/add/<source:source>/<media_type:media_type>/<str:media_id>",
         views.screenshots_add,
         name="screenshots_add",
     ),
     path(
+        "screenshots/add/<source:source>/<media_type:media_type>/<str:media_id>/<int:season_number>",
+        views.screenshots_add,
+        name="screenshots_add",
+    ),
+    path(
         "screenshots/reorder/<source:source>/<media_type:media_type>/<str:media_id>",
+        views.screenshots_reorder,
+        name="screenshots_reorder",
+    ),
+    path(
+        "screenshots/reorder/<source:source>/<media_type:media_type>/<str:media_id>/<int:season_number>",
         views.screenshots_reorder,
         name="screenshots_reorder",
     ),
