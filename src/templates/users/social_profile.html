@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% load static app_tags %}
+{% block extra_head %}
+  <link rel="stylesheet"
+        href="{% static 'css/community.css' %}{% get_static_file_mtime 'css/community.css' %}">
+{% endblock extra_head %}
+{% block title %}
+  {{ person.username }} · Yamtrack
+{% endblock title %}
+{% block sidebar_utilities %}
+  {% if request.user.is_authenticated %}{{ block.super }}{% endif %}
+{% endblock sidebar_utilities %}
+{% block sidebar_logout %}
+  {% if request.user.is_authenticated %}{{ block.super }}{% endif %}
+{% endblock sidebar_logout %}
+{% block content %}
+  <div class="social">
+    {% if request.user.is_authenticated %}
+      <a href="{% url 'people' %}">← Люди</a>
+    {% else %}
+      <a href="{% url 'account_login' %}?next={{ request.path|urlencode }}">Войти в Yamtrack</a>
+    {% endif %}
+    <header>
+      <span class="so-avatar">{{ person.username|first|upper }}</span>
+      <div>
+        <h1>{{ person.username }}</h1>
+        <p>{{ person.social_bio }}</p>
+        {% if own %}
+          <small>
+            {% if person.is_public %}
+              {{ person.get_social_audience_display }}
+            {% else %}
+              Только я
+            {% endif %}
+          · Вы видите все свои включённые категории</small>
+        {% endif %}
+      </div>
+      {% if own %}
+        <a class="so-action" href="{% url 'people' %}#settings">Настройки профиля</a>
+      {% endif %}
+    </header>
+    <div class="so-grid">
+      <div>
+        <section class="so-stats">
+          <div>
+            <strong>{{ total }}</strong><small>В библиотеке</small>
+          </div>
+          <div>
+            <strong>{{ rated }}</strong><small>С оценкой</small>
+          </div>
+          <div>
+            <strong>{{ mean|floatformat:1|default:"—" }}</strong><small>Средняя оценка</small>
+          </div>
+        </section>
+        {% if boards or own %}
+          <section>
+            <h2>Тир-листы</h2>
+            {% for board in boards %}
+              <a class="so-board" href="{% url 'tierlists:shared' board.token %}"><span>
+                {% for color in board.colors %}<i style="background: {{ color }}"></i>{% endfor %}
+              </span>{{ board.name }}<small>{{ board.count }} ↗</small></a>
+            {% empty %}
+              <p>
+                Чтобы показать доску, откройте профиль для других и выберите «Поделиться» → «В профиль» в <a href="{% url 'tierlists:home' %}">редакторе тир-листа</a>.
+              </p>
+            {% endfor %}
+          </section>
+        {% endif %}
+        <section>
+          <h2>Недавняя активность</h2>
+          {% include "users/social_events.html" %}
+        </section>
+      </div>
+      <aside>
+        {% if compare %}
+          <section>
+            <h2>Ваши общие оценки</h2>
+            {% if overlap %}
+              <p>
+                Оценено обоими · <strong>{{ overlap }}</strong>
+                <br>
+                Средняя разница между оценками
+              </p>
+              <div class="so-number">
+                {{ distance|floatformat:1 }} <small>из 10</small>
+              </div>
+              <p>Сначала самые разные оценки</p>
+              <small class="so-legend">{{ person.username }} / Вы</small>
+              {% for title,link,their,mine in examples %}
+                <a class="so-pair" href="{{ link }}">{{ title }}
+                  <small>{{ their|floatformat:"-2" }} / {{ mine|floatformat:"-2" }}</small>
+                </a>
+                <div class="so-track so-their">
+                  <i style="width: {% widthratio their 10 100 %}%"></i>
+                </div>
+                <div class="so-track so-mine">
+                  <i style="width: {% widthratio mine 10 100 %}%"></i>
+                </div>
+              {% endfor %}
+            {% else %}
+              <p>Пока нет тайтлов, которые вы оба оценили.</p>
+            {% endif %}
+          </section>
+        {% endif %}
+        {% if rated %}
+          <section>
+            <h2>Распределение оценок</h2>
+            <div class="so-chart">
+              {% for level,count in histogram %}
+                <div>
+                  <small>
+                    {% if count %}{{ count }}{% endif %}
+                    </small><i style="height: {% widthratio count peak 100 %}%"></i><small>{{ level }}</small>
+                  </div>
+                {% endfor %}
+              </div>
+              <small>Дробные оценки входят в столбец целой части.</small>
+            </section>
+          {% endif %}
+          {% if categories %}
+            <section>
+              <h2>По категориям</h2>
+              {% for kind,num in categories.items %}
+                <div class="so-label">
+                  {{ kind|media_type_readable_plural }}<b>{{ num }}</b>
+                </div>
+                <div class="so-track">
+                  <i style="width: {% widthratio num largest 100 %}%"></i>
+                </div>
+              {% endfor %}
+            </section>
+          {% endif %}
+        </aside>
+      </div>
+    </div>
+  {% endblock content %}

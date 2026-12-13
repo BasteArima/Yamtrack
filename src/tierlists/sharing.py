@@ -5,6 +5,7 @@ from django.db import transaction
 from django.urls import reverse
 
 from app.models import Item, Sources
+from users.social_access import participates, published_to
 
 from .boards import asset_data, check, clean_layout, item_data, keys, references, text
 from .limits import MAX_ASSETS, MAX_IMPORT, MAX_SHARED, check_storage, reserve
@@ -38,6 +39,10 @@ def publish(user, pk, data):
     if len(ranked) > MAX_SHARED:
         message = f"Одна ссылка может содержать до {MAX_SHARED} карточек."
         raise ValidationError(message)
+    on_profile = data.get("profile") is True
+    if on_profile:
+        check(not bundle and participates(user))
+        Snapshot.objects.filter(board=board, on_profile=True).delete()
     reserve(user, Snapshot)
     asset_ids = [int(k[1:]) for k in ranked if k.startswith("a")]
     assets = TierAsset.objects.filter(owner=user, pk__in=asset_ids)
@@ -65,9 +70,25 @@ def publish(user, pk, data):
         "bundle": bundle,
     }
     snapshot = Snapshot.objects.create(
-        board=board, payload=payload, can_copy=data.get("copy") is True
+        board=board,
+        payload=payload,
+        can_copy=data.get("copy") is True,
+        on_profile=on_profile,
     )
     snapshot.pictures.set(pictures)
+    return snapshot
+
+
+def accessible(token, viewer, *, copying=False):
+    """Recheck visibility on every route, including direct links and imports."""
+    versions = Snapshot.objects.select_related("board__owner")
+    if copying:
+        versions = versions.select_for_update().filter(can_copy=True)
+    snapshot = versions.get(token=token)
+    if snapshot.on_profile and not published_to(
+        snapshot.board.owner, viewer, snapshot.payload
+    ):
+        raise Snapshot.DoesNotExist
     return snapshot
 
 
@@ -126,7 +147,7 @@ def resolve_selection(user, data, selected, source):
 @transaction.atomic
 def import_cards(user, token, data):
     """Copy an allowed selection into a private, independently editable board."""
-    snapshot = Snapshot.objects.select_for_update().get(token=token, can_copy=True)
+    snapshot = accessible(token, user, copying=True)
     source = snapshot.payload
     selected = keys(data.get("keys"))
     check(selected and all(k in source["cards"] for k in selected))
@@ -186,3 +207,56 @@ def import_cards(user, token, data):
     board.items.add(*item_ids)
     board.assets.add(*(int(k[1:]) for k in mapped.values() if k.startswith("a")))
     return board
+
+
+def positions(rows, pictures):
+    """Match catalogue IDs and actual copies, never titles or lookalike covers."""
+    result = {}
+    for index, row in enumerate(rows):
+        for key in row["ids"]:
+            identity = key if key.startswith("i") else pictures.get(key)
+            if identity is not None:
+                result.setdefault(
+                    identity, (key, index, {"name": row["name"], "color": row["color"]})
+                )
+    return result
+
+
+def comparison(snapshot, board):
+    """Compare relative row ranks, with no inferred score for a one-row scale."""
+    source = snapshot.payload
+    their_rows = source["rows"]
+    my_rows = board.layout["rows"]
+    theirs = positions(
+        their_rows, {k: c.get("picture") for k, c in source["cards"].items()}
+    )
+    mine = positions(
+        my_rows,
+        {
+            f"a{pk}": picture
+            for pk, picture in board.assets.values_list("pk", "picture_id")
+        },
+    )
+    common = []
+    comparable = min(len(my_rows), len(their_rows)) > 1
+    for identity, (key, index, label) in theirs.items():
+        if identity not in mine:
+            continue
+        _, other, own_label = mine[identity]
+        gap = (
+            abs(index / (len(their_rows) - 1) - other / (len(my_rows) - 1))
+            if comparable
+            else 0
+        )
+        common.append({"key": key, "theirs": label, "mine": own_label, "gap": gap})
+    common.sort(key=lambda pair: pair["gap"], reverse=True)
+    percent = None
+    if common and comparable:
+        percent = round(100 * (1 - sum(row["gap"] for row in common) / len(common)))
+    return {
+        "common": common,
+        "mineOnly": len(mine) - len(common),
+        "theirOnly": len(theirs) - len(common),
+        "percent": percent,
+        "name": board.title,
+    }

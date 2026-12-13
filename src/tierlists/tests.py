@@ -6,6 +6,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from django.contrib.auth import get_user_model
+from django.core import signing
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.urls import reverse
@@ -16,6 +17,7 @@ from lists.models import CustomList
 
 from . import boards
 from .models import Picture, Snapshot, TierAsset, TierList
+from .views import GUEST_SALT
 
 
 def upload_file(color="red"):
@@ -73,6 +75,109 @@ class TierListTests(TestCase):
         result = self.client.post("/tiers/assets/", {"image": upload_file()})
         self.assertEqual(result.status_code, 200)
         return result.json()
+
+    def test_people_privacy(self):
+        """Only show consenting members and viewer-visible titles in feed and stats."""
+        profile = reverse("social_profile", args=[self.owner.pk])
+        people = reverse("people")
+        self.assertEqual(self.guest.get(profile).status_code, 404)
+        self.assertEqual(self.other.get(profile).status_code, 404)
+        self.assertNotContains(self.other.get(people), self.owner.username)
+        self.assertEqual(self.client.get(profile).context["mean"], 0)
+        self.assertRedirects(
+            self.client.post(people, {"audience": "members", "bio": "bio-test"}),
+            profile,
+        )
+        Game.objects.bulk_create(
+            [Game(user=self.friend, item=self.item, score=7, status=Status.COMPLETED)]
+        )
+        self.assertEqual(self.guest.get(profile).status_code, 404)
+        self.assertContains(self.other.get(people), "bio-test")
+        self.assertEqual(self.other.get(profile).context["distance"], 7)
+        self.client.post(people, {"audience": "public"})
+        self.assertEqual(self.guest.get(profile).context["total"], 1)
+        type(self.owner).objects.filter(pk=self.owner.pk).update(
+            game_visibility="owner_only"
+        )
+        self.assertEqual(self.other.get(profile).context["total"], 0)
+        self.assertFalse(self.other.get(people).context["events"])
+        type(self.owner).objects.filter(pk=self.owner.pk).update(is_public=False)
+        self.assertEqual(self.other.get(profile).status_code, 404)
+
+    def test_publication_and_comparison(self):
+        """Recheck publication access on images, comparisons and imports."""
+        card = self.upload()
+        self.doc["rows"][0]["ids"] = [self.key, card["key"]]
+        self.post(self.save_url, self.fields)
+        share = self.url + "share/"
+        options = {"revision": 2, "profile": True, "copy": True}
+        self.assertEqual(self.post(share, options).status_code, 400)
+        self.client.post(reverse("people"), {"audience": "members"})
+        plain = self.post(share, {"revision": 2}).json()["url"]
+        first = self.post(share, options).json()["url"]
+        link = self.post(share, options).json()["url"]
+        self.assertEqual(self.client.get(first).status_code, 404)
+        self.assertEqual(self.guest.get(link).status_code, 404)
+        payload = self.other.get(link).context["initial"]["shared"]
+        picture = payload["cards"][card["key"]]["image"]
+        self.assertEqual(self.guest.get(picture).status_code, 404)
+        self.assertEqual(self.other.get(picture).status_code, 200)
+        self.assertContains(
+            self.other.get(reverse("social_profile", args=[self.owner.pk])), link
+        )
+        copy = {"positions": True, "keys": [self.key, card["key"]]}
+        new = self.post(link + "copy/", copy, other=True).json()["id"]
+        compare = link + f"compare/{new}/"
+        self.assertEqual(self.client.get(compare).status_code, 404)
+        result = self.other.get(compare).json()
+        self.assertEqual(result["percent"], 100)
+        self.assertEqual(len(result["common"]), 2)
+        target = TierList.objects.get(pk=new)
+        rows = target.layout["rows"]
+        rows[1]["ids"].append(rows[0]["ids"].pop())
+        target.save()
+        self.assertEqual(self.other.get(compare).json()["percent"], 50)
+        self.client.post(reverse("people"), {"audience": "private"})
+        for path in (compare, picture, link):
+            self.assertEqual(self.other.get(path).status_code, 404)
+        self.assertEqual(self.post(link + "copy/", copy, other=True).status_code, 404)
+        self.assertEqual(self.guest.get(plain).status_code, 200)
+
+    @patch("tierlists.posters.requests.get")
+    def test_safe_poster(self, fetch):
+        """Only use signed TMDB filenames and ignore arbitrary client URLs."""
+        url = reverse("tierlists:poster")
+
+        def signed(image):
+            return {"ticket": signing.dumps({"image": image}, salt=GUEST_SALT)}
+
+        self.assertEqual(self.guest.get(url, {"ticket": "bad"}).status_code, 404)
+        self.assertEqual(
+            self.guest.get(url, signed("https://example.org/a.jpg")).status_code, 404
+        )
+        self.assertEqual(self.other.get(url, {"key": self.key}).status_code, 404)
+        fetch.assert_not_called()
+        response = fetch.return_value.__enter__.return_value
+        response.status_code = 200
+        response.iter_content.return_value = [upload_file().read()]
+        params = signed("https://image.tmdb.org/t/p/original/Example6.jpg")
+        self.assertEqual(self.guest.get(url, params)["Content-Type"], "image/png")
+        self.assertEqual(self.guest.get(url, params).status_code, 200)
+        fetch.assert_called_once_with(
+            "https://image.tmdb.org/t/p/w500/Example6.jpg",
+            timeout=(3, 5),
+            allow_redirects=False,
+            stream=True,
+        )
+
+    def test_quick_search(self):
+        """Keep private results scoped and support one-character queries."""
+        url = reverse("tierlists:quick")
+        params = {"type": "game", "q": "T"}
+        self.assertFalse(self.other.get(url, params).json()["cards"])
+        self.assertEqual(
+            self.client.get(url, params).json()["cards"][0]["key"], self.key
+        )
 
     def test_guest_entry(self):
         """Guests and signed-in users can find the editor without creating a board."""

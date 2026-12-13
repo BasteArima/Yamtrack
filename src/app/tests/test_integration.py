@@ -43,7 +43,7 @@ class IntegrationTest(StaticLiveServerTestCase):
     def test_season_progress_edit(self):
         """Test the progress edit of a season."""
         self.page.get_by_placeholder("Search tv shows...").fill("breaking bad")
-        self.page.get_by_role("button").nth(1).click()
+        self.page.locator("#global-search").press("Enter")
         expect(self.page.locator("h2")).to_contain_text("Search Results")
         self.page.get_by_title("Breaking Bad", exact=True).click()
         expect(self.page.get_by_role("main")).to_contain_text("Breaking Bad")
@@ -77,9 +77,7 @@ class IntegrationTest(StaticLiveServerTestCase):
         """Test the completed status of a TV show."""
         self.page.get_by_placeholder("Search tv shows...").click()
         self.page.get_by_placeholder("Search tv shows...").fill("breaking bad")
-        self.page.locator("form").filter(has_text="TV Shows TV").get_by_role(
-            "button",
-        ).first.click()
+        self.page.locator("#global-search").press("Enter")
         expect(self.page.locator("h2")).to_contain_text("Search Results")
         self.page.get_by_title("Breaking Bad", exact=True).click()
         expect(self.page.get_by_role("main")).to_contain_text("Breaking Bad")
@@ -89,12 +87,13 @@ class IntegrationTest(StaticLiveServerTestCase):
         self.page.get_by_role("button", name="Add", exact=True).click()
         self.page.get_by_role("link", name="TV Shows").click()
         self.page.get_by_role("link", name="Table View").click()
-        expect(self.page.locator("tbody")).to_contain_text("62")
+        row = self.page.locator("tbody[id^=rows-] tr").filter(has_text="Breaking Bad")
+        expect(row).to_contain_text("62")
 
     def test_season_completed(self):
         """Test the completed status of a season."""
         self.page.get_by_placeholder("Search tv shows...").fill("breaking bad")
-        self.page.get_by_role("button").nth(1).click()
+        self.page.locator("#global-search").press("Enter")
         expect(self.page.locator("h2")).to_contain_text("Search Results")
         self.page.get_by_title("Breaking Bad", exact=True).click()
         expect(self.page.get_by_role("main")).to_contain_text("Breaking Bad")
@@ -105,8 +104,11 @@ class IntegrationTest(StaticLiveServerTestCase):
         self.page.get_by_role("button", name="Add", exact=True).click()
         self.page.get_by_role("link", name="TV Seasons").click()
         self.page.get_by_role("link", name="Table View").click()
-        expect(self.page.locator("tbody")).to_contain_text("Completed")
-        expect(self.page.locator("tbody")).to_contain_text("7")
+        row = self.page.locator("tbody[id^=rows-] tr").filter(
+            has_text="Breaking Bad S1"
+        )
+        expect(row).to_contain_text("Completed")
+        expect(row).to_contain_text("7")
 
     def test_tv_manual(self):
         """Test the manual creation of a TV show."""

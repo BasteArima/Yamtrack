@@ -145,7 +145,7 @@ function draw() {
 <div class="yflex"><div class="ytitle"><h2>${esc(board.name)}</h2>${tool('rename', 'edit', 'Изменить название')}</div>
 <div class="ygroup tools">${tool('undo', 'circle-spinning-counter-clockwise', 'Отменить (Ctrl+Z)')}${tool('redo', 'circle-spinning-clockwise', 'Повторить (Ctrl+Y)')}
 ${data.guest ? '' : btn('auto', 'По оценкам', 'wand')}${btn('png', 'PNG', 'download')}${data.guest ? btn('transfer', 'Сохранить в аккаунт', 'save', 'yb yac') : btn('share', 'Поделиться', 'link', 'yb yac')}${tool('settings', 'settings', 'Настройки доски')}</div></div>
-<div class="yflex yinfo"><div class="ygroup yminor">${data.guest ? '' : `<button class="yaccess" data-action="access" title="Управление доступом">${icon(shared ? 'link' : 'padlock')}${shared ? 'Доступ по ссылке (' + shared + ')' : 'Только я'}${icon('chevron-down')}</button> ·`}<span>Распределено ${zones.size} из ${zones.size + pool().length}</span></div>
+<div class="yflex yinfo"><div class="ygroup yminor">${data.guest ? '' : `<button class="yaccess" data-action="access" title="Управление доступом">${icon(shared ? 'link' : 'padlock')}${data.links.some((l) => l.profile) ? 'В профиле' : shared ? 'Доступ по ссылке (' + shared + ')' : 'Только я'}${icon('chevron-down')}</button> ·`}<span>Распределено ${zones.size} из ${zones.size + pool().length}</span></div>
 <button class="yminor" id="tier-save" data-action="sync" aria-live="polite"></button></div>
 <div class="${side && !hidden ? 'yright' : 'ybelow'}"><div>${boardHTML(d)}
 <div class="yflex yadd">${btn('add', 'Добавить тир', 'plus', 'yghost')}<div class="ygroup">${data.guest ? '' : btn('ratings', d.ratings ? 'Скрыть оценки' : 'Показать оценки', 'star', 'yghost')}

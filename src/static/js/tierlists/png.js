@@ -1,4 +1,4 @@
-import { cards, caption, notify, ratios, safeUrl, storage } from './ui.js'
+import { cards, caption, data, notify, ratios, safeUrl, storage } from './ui.js'
 
 export const widths = { 1280: '1280 px', 1920: '1920 px', 2560: '2560 px', 3840: '3840 px' }
 export function pngWidth() {
@@ -16,16 +16,27 @@ function loadImage(card) {
     const img = new Image()
     img.referrerPolicy = 'no-referrer'
     img.crossOrigin = 'anonymous'
-    const timer = setTimeout(() => reject(Error('Тайм-аут')), 12000)
+    let timer
+    let retry = card?.source === 'tmdb' && (card.ticket || !data.guest)
+    function start(url) {
+      timer = setTimeout(() => img.onerror(), 12000)
+      img.src = url
+    }
     img.onload = () => {
       clearTimeout(timer)
       resolve(img)
     }
     img.onerror = () => {
       clearTimeout(timer)
+      if (retry) {
+        retry = false
+        const params = card.ticket ? { ticket: card.ticket } : { key: card.key }
+        start(data.base + 'poster/?' + new URLSearchParams(params))
+        return
+      }
       reject(Error('Нет доступа'))
     }
-    img.src = src + (card.source === 'upload' ? '?full=1' : '')
+    start(src + (card.source === 'upload' ? '?full=1' : ''))
   })
 }
 function paint(ctx, img, x, y, w, h, fit) {

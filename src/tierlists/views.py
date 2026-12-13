@@ -4,6 +4,7 @@ import json
 from functools import wraps
 
 import requests
+from django.apps import apps
 from django.contrib.auth.decorators import login_not_required
 from django.core import signing
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
@@ -18,8 +19,9 @@ from app import config
 from app.forms import get_form_class
 from app.models import Item, Sources, Status
 from app.providers import services
+from users.social_access import participates
 
-from . import assets, boards, sharing
+from . import assets, boards, posters, sharing
 from .boards import check, text
 from .limits import MAX_IMPORT, fast_link, limited, reserve
 from .models import GuestLink, Picture, Snapshot, TierAsset, TierList
@@ -27,6 +29,7 @@ from .models import GuestLink, Picture, Snapshot, TierAsset, TierList
 SALT = "tierlists.search"
 GUEST_SALT = "tierlists.guest"
 MAX_QUERY = 120
+MAX_TICKET = 8000
 
 
 def api(view):
@@ -72,6 +75,34 @@ def summary(board):
     }
 
 
+@login_not_required
+@never_cache
+@require_GET
+@limited
+def poster(request):
+    """Resolve a signed guest hit or an item from the caller's own library."""
+    ticket = request.GET.get("ticket", "")
+    if ticket and len(ticket) <= MAX_TICKET:
+        try:
+            fields = signing.loads(ticket, salt=GUEST_SALT)
+        except signing.BadSignature as exc:
+            raise Http404 from exc
+        image = fields["image"]
+    elif request.user.is_authenticated:
+        key = request.GET.get("key", "")
+        if not boards.KEY.fullmatch(key) or not key.startswith("i"):
+            raise Http404
+        item = get_object_or_404(Item, pk=int(key[1:]))
+        if not TierList.objects.filter(
+            owner=request.user, items=item
+        ).exists() and not boards.tracked_items(request.user, [item]):
+            raise Http404
+        image = item.image
+    else:
+        raise Http404
+    return posters.poster_response(image)
+
+
 def gallery(user):
     """Resolve poster metadata once across all visible previews."""
     result = []
@@ -99,6 +130,7 @@ def page(request, initial):
     )
     modules = (
         "archive",
+        "catalogue",
         "draft",
         "editor",
         "guest",
@@ -198,6 +230,7 @@ def share_summary(snapshot):
         "url": reverse("tierlists:shared", args=[snapshot.token]),
         "token": str(snapshot.token),
         "bundle": snapshot.payload["bundle"],
+        "profile": snapshot.on_profile,
         "created": snapshot.created,
     }
 
@@ -212,7 +245,13 @@ def edit(request, pk):
     links = [share_summary(s) for s in board.snapshot_set.order_by("-created")]
     return page(
         request,
-        {"board": draft, "cards": boards.library(request.user, board), "links": links},
+        {
+            "board": draft,
+            "cards": boards.library(request.user, board),
+            "links": links,
+            "canPublish": participates(request.user),
+            "people": reverse("people"),
+        },
     )
 
 
@@ -326,6 +365,32 @@ def picture(request, pk):
     """Scope thumbnail and full-size requests to the asset owner."""
     return image_response(
         Picture.objects.filter(tierasset__owner=request.user, tierasset__pk=pk), request
+    )
+
+
+@never_cache
+@require_GET
+@limited
+def quick(request):
+    """Look up titles in the caller's own collection, including custom items."""
+    kind = request.GET.get("type")
+    query = request.GET.get("q", "").strip()
+    if (
+        kind not in request.user.get_enabled_media_types()
+        or not 1 <= len(query) <= MAX_QUERY
+    ):
+        return JsonResponse({"cards": []})
+    tracked = (
+        apps.get_model("app", kind).objects.filter(user=request.user).values("item_id")
+    )
+    items = list(
+        Item.objects.filter(pk__in=tracked, title__icontains=query).order_by(
+            "title", "pk"
+        )[:6]
+    )
+    rows = boards.tracked(request.user, kind, ids=[item.pk for item in items])
+    return JsonResponse(
+        {"cards": [boards.item_data(item, rows.get(item.pk)) for item in items]}
     )
 
 
@@ -531,7 +596,7 @@ def revoke(request, _data, token):
 @limited
 def shared(request, token):
     """Render a read-only link without disclosing the owner's private catalogue."""
-    snapshot = get_object_or_404(Snapshot, token=token)
+    snapshot = visible_snapshot(request, token)
     targets = []
     if request.user.is_authenticated:
         targets = list(
@@ -551,7 +616,28 @@ def shared(request, token):
 @limited
 def shared_picture(request, token, pk):
     """Authorize only the images in this frozen snapshot."""
-    return image_response(Picture.objects.filter(snapshot__token=token, pk=pk), request)
+    snapshot = visible_snapshot(request, token)
+    return image_response(snapshot.pictures.filter(pk=pk), request)
+
+
+def visible_snapshot(request, token):
+    """Keep unknown and inaccessible versions indistinguishable."""
+    try:
+        return sharing.accessible(token, request.user)
+    except Snapshot.DoesNotExist as exc:
+        raise Http404 from exc
+
+
+@never_cache
+@require_GET
+@limited
+def compare(request, token, pk):
+    """Never allow a visitor to compare against someone else's private draft."""
+    snapshot = visible_snapshot(request, token)
+    board = get_object_or_404(TierList, owner=request.user, pk=pk)
+    if snapshot.payload["bundle"]:
+        raise Http404
+    return JsonResponse(sharing.comparison(snapshot, board))
 
 
 @api

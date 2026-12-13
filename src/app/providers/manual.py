@@ -60,7 +60,7 @@ def get_season_items(media_id):
         media_id=media_id,
         source=Sources.MANUAL.value,
         media_type=MediaTypes.SEASON.value,
-    )
+    ).prefetch_related("screenshots")
 
 
 def process_seasons(season_items, response):
@@ -97,6 +97,7 @@ def build_season_response(season, episodes_response, season_episodes):
         "media_type": MediaTypes.SEASON.value,
         "title": season.title,
         "season_title": f"Season {season.season_number}",
+        "gallery": get_gallery(season),
         "image": season.image,
         "season_number": season.season_number,
         "episodes": episodes_response,

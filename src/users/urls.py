@@ -1,8 +1,10 @@
 from django.urls import path
 
-from users import invitations, views
+from users import community, invitations, views
 
 urlpatterns = [
+    path("people/", community.people, name="people"),
+    path("people/<int:pk>/", community.profile, name="social_profile"),
     path("settings/invitations/", invitations.manage, name="invitations"),
     path(
         "accounts/invited/", invitations.InvitedSignup.as_view(), name="invited_signup"

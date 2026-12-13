@@ -156,6 +156,17 @@ class User(AbstractUser):
 
     is_demo = models.BooleanField(default=False)
 
+    social_audience = models.CharField(
+        max_length=10,
+        choices=[
+            ("private", "Только я"),
+            ("members", "Участники"),
+            ("public", "Все по ссылке"),  # noqa: RUF001
+        ],
+        default="private",
+    )
+    social_bio = models.CharField(max_length=180, blank=True)
+
     profile_private = models.BooleanField(
         default=True, help_text=_("Toggle profile visibility to anonymous users")
     )

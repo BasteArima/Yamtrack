@@ -1,0 +1,32 @@
+{% load app_tags %}
+{% for entry in events %}
+  <div class="so-event">
+    {% if entry.image %}
+      <img src="{{ entry.image }}"
+           alt=""
+           loading="lazy"
+           referrerpolicy="no-referrer">
+    {% endif %}
+    <div>
+      <small>
+        {% if not person %}
+          <a href="{% url 'social_profile' entry.person.pk %}">{{ entry.person.username }}</a> ·
+        {% endif %}
+        {% if entry.completed %}
+          Завершено
+        {% else %}
+          В библиотеке с
+        {% endif %}
+      {{ entry.date|date:"d.m.Y" }}</small>
+      {% if entry.link %}
+        <a href="{{ entry.link }}">{{ entry.title }}</a>
+      {% else %}
+        <strong>{{ entry.title }}</strong>
+      {% endif %}
+      <small>{{ entry.kind|media_type_readable_plural }}</small>
+    </div>
+    {% if entry.score != None %}<b>★ {{ entry.score|floatformat:"-2" }}</b>{% endif %}
+  </div>
+{% empty %}
+  <p>Пока нет событий. Здесь появятся добавленные и завершённые тайтлы из открытых категорий.</p>
+{% endfor %}
