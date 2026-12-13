@@ -1,0 +1,402 @@
+"""Small authenticated endpoints for the tier editor."""
+
+import json
+from functools import wraps
+
+import requests
+from django.contrib.auth.decorators import login_not_required
+from django.core import signing
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.db import transaction
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_POST
+
+from app import config
+from app.forms import get_form_class
+from app.models import Item, Sources, Status
+from app.providers import services
+
+from . import assets, boards, sharing
+from .boards import check, text
+from .limits import limited
+from .models import Picture, Snapshot, TierAsset, TierList
+
+SALT = "tierlists.search"
+MAX_QUERY = 120
+
+
+def api(view):
+    """Treat command input as an object, enforce POST and return clean errors."""
+
+    @never_cache
+    @require_POST
+    @limited
+    @wraps(view)
+    def command(request, **kwargs):
+        try:
+            if request.content_type == "application/json":
+                data = json.loads(request.body)
+                check(isinstance(data, dict))
+            else:
+                data = request.POST
+            return JsonResponse(view(request, data, **kwargs))
+        except boards.StaleRevisionError:
+            return JsonResponse(
+                {"error": "Доска изменилась в другой вкладке."}, status=409
+            )
+        except ValidationError as exc:
+            return JsonResponse({"error": exc.messages[0]}, status=400)
+        except (ValueError, signing.BadSignature, RecursionError):
+            return JsonResponse(
+                {"error": "Обновите данные и повторите действие."}, status=400
+            )
+        except ObjectDoesNotExist as exc:
+            raise Http404 from exc
+
+    return command
+
+
+def summary(board):
+    """Include version and the canonical, prefix-aware editor URL."""
+    return {
+        "id": board.pk,
+        "name": board.title,
+        "type": board.kind,
+        "revision": board.revision,
+        "updated": board.updated,
+        "url": reverse("tierlists:edit", args=[board.pk]),
+    }
+
+
+def gallery(user):
+    """Resolve poster metadata once across all visible previews."""
+    result = []
+    ids = set()
+    for board in TierList.objects.filter(owner=user).order_by("-updated"):
+        rows = [r for r in board.layout["rows"] if r["ids"]]
+        ids.update(k for row in rows for k in row["ids"])
+        result.append({**summary(board), "rows": rows or board.layout["rows"][:3]})
+    items = Item.objects.in_bulk([int(k[1:]) for k in ids if k.startswith("i")])
+    uploads = TierAsset.objects.filter(
+        owner=user, pk__in=[int(k[1:]) for k in ids if k.startswith("a")]
+    )
+    cards = [boards.item_data(i) for i in items.values()]
+    cards.extend(boards.asset_data(a) for a in uploads)
+    return {
+        "lists": result,
+        "cards": [{k: c[k] for k in ("key", "title", "image")} for c in cards],
+    }
+
+
+def page(request, initial):
+    """Bootstrap the editor without embedding executable user data."""
+    initial.update(
+        user=request.user.pk, base=reverse("tierlists:home"), types=boards.KINDS
+    )
+    modules = (
+        "archive",
+        "draft",
+        "editor",
+        "guest",
+        "png",
+        "search",
+        "sharing",
+        "ui",
+        "uploads",
+    )
+    return render(
+        request, "tierlists/index.html", {"initial": initial, "modules": modules}
+    )
+
+
+@never_cache
+@require_GET
+@limited
+def home(request):
+    """Full gallery and creation form."""
+    custom = boards.lists_for(request.user).values("id", "name")
+    return page(request, {**gallery(request.user), "sources": list(custom)})
+
+
+@login_not_required
+@never_cache
+@require_GET
+@limited
+def guest(request):
+    """Only serve the editor shell. Guest files never need a server endpoint."""
+    return page(request, {"guest": True, "links": []})
+
+
+def share_summary(snapshot):
+    """Only the owner can list or revoke these links."""
+    return {
+        "name": snapshot.payload["name"],
+        "copy": snapshot.can_copy,
+        "url": reverse("tierlists:shared", args=[snapshot.token]),
+        "token": str(snapshot.token),
+        "bundle": snapshot.payload["bundle"],
+        "created": snapshot.created,
+    }
+
+
+@never_cache
+@require_GET
+@limited
+def edit(request, pk):
+    """Retrieve a private draft and owned sources."""
+    board = get_object_or_404(TierList, owner=request.user, pk=pk)
+    draft = {**summary(board), "layout": board.layout}
+    links = [share_summary(s) for s in board.snapshot_set.order_by("-created")]
+    return page(
+        request,
+        {"board": draft, "cards": boards.library(request.user, board), "links": links},
+    )
+
+
+@never_cache
+@require_GET
+@limited
+def refresh(request, pk):
+    """Refresh suggestions without modifying the current board."""
+    board = get_object_or_404(TierList, owner=request.user, pk=pk)
+    return JsonResponse(
+        {"revision": board.revision, "cards": boards.library(request.user, board)}
+    )
+
+
+@api
+def create(request, data):
+    """Create a board."""
+    return summary(boards.create(request.user, data))
+
+
+@api
+def save(request, data, pk):
+    """Commit a complete edit with optimistic concurrency control."""
+    return summary(boards.update(request.user, pk, data))
+
+
+@api
+def fork(request, data, pk):
+    """Recover the local version into a new private board."""
+    return summary(boards.fork(request.user, pk, data))
+
+
+@api
+@transaction.atomic
+def delete(request, data, pk):
+    """Delete the board and revoke its links, retaining independent cards."""
+    board = TierList.objects.select_for_update().get(owner=request.user, pk=pk)
+    if board.revision != data.get("revision"):
+        raise boards.StaleRevisionError
+    board.delete()
+    return {"deleted": True}
+
+
+@api
+def upload(request, data, pk=None):
+    """Upload a card or edit the owner's copy."""
+    asset = assets.edit_asset(request.user, data, request.FILES.get("image"), pk)
+    return boards.asset_data(asset)
+
+
+@never_cache
+@require_GET
+@limited
+def dependencies(request, pk):
+    """List only the owner's affected drafts before editing a shared asset."""
+    asset = get_object_or_404(TierAsset, owner=request.user, pk=pk)
+    boards = asset.tierlist_set.filter(owner=request.user).order_by("title")
+    return JsonResponse({"titles": list(boards.values_list("title", flat=True))})
+
+
+@api
+@transaction.atomic
+def remove_asset(request, _data, pk):
+    """Never silently break another board by deleting its image."""
+    asset = TierAsset.objects.select_for_update().get(owner=request.user, pk=pk)
+    if asset.tierlist_set.exists():
+        message = "Сначала уберите карточку из всех досок."
+        raise ValidationError(message)
+    asset.delete()
+    return {"deleted": True}
+
+
+def image_response(queryset, request):
+    """Deliver one private, non-cacheable raster."""
+    field = "full" if request.GET.get("full") else "thumb"
+    binary = queryset.values_list(field, flat=True).first()
+    if binary is None:
+        raise Http404
+    return HttpResponse(bytes(binary), content_type="image/webp")
+
+
+@never_cache
+@require_GET
+@limited
+def export(request):
+    """Download a private selection without creating a share token."""
+    try:
+        keys = boards.keys(request.GET.getlist("card"))
+        archive = assets.export_cards(request.user, keys)
+    except ValidationError:
+        return JsonResponse(
+            {"error": "Выберите от 1 до 100 доступных карточек."}, status=400
+        )
+    return FileResponse(
+        archive,
+        as_attachment=True,
+        filename="yamtrack-cards.zip",
+        content_type="application/zip",
+    )
+
+
+@never_cache
+@require_GET
+@limited
+def picture(request, pk):
+    """Scope thumbnail and full-size requests to the asset owner."""
+    return image_response(
+        Picture.objects.filter(tierasset__owner=request.user, tierasset__pk=pk), request
+    )
+
+
+@never_cache
+@require_GET
+@limited
+def search(request):
+    """Sign genuine provider results, never let a client set arbitrary Item URLs."""
+    kind = request.GET.get("type")
+    query = request.GET.get("q", "").strip()
+    if kind not in boards.KINDS or kind == "season" or not 1 <= len(query) <= MAX_QUERY:
+        return JsonResponse({"cards": []})
+    source = config.get_default_source_name(kind).value
+    try:
+        results = services.search(
+            kind, query, 1, source, show_adult_titles=request.user.show_adult_titles
+        )
+    except (services.ProviderAPIError, requests.RequestException, ValueError, KeyError):
+        return JsonResponse({"error": "Каталог временно недоступен."}, status=502)
+    cards = []
+    for row in results.get("results", [])[:10]:
+        ident = str(row.get("media_id") or "")
+        if (
+            not ident
+            or len(ident) > Item._meta.get_field("media_id").max_length
+            or "/" in ident
+        ):
+            continue
+        fields = {
+            "source": source,
+            "media_type": kind,
+            "media_id": ident,
+            "title": str(row.get("title") or ident)[:500],
+            "image": str(row.get("image") or ""),
+        }
+        card = boards.item_data(Item(**fields))
+        card["year"] = row.get("release_year") or ""
+        card["ticket"] = signing.dumps([request.user.pk, fields], salt=SALT)
+        cards.append(card)
+    return JsonResponse({"cards": cards})
+
+
+@api
+@transaction.atomic
+def pick(request, data, pk):
+    """Resolve a signed search hit without creating tracking records."""
+    board = TierList.objects.select_for_update().get(pk=pk, owner=request.user)
+    uid, fields = signing.loads(text(data.get("ticket"), 8000), salt=SALT, max_age=3600)
+    check(uid == request.user.pk and fields["source"] != Sources.MANUAL)
+    check(board.kind in ("mixed", "custom", fields["media_type"]))
+    item, _ = Item.objects.get_or_create(
+        source=fields["source"],
+        media_type=fields["media_type"],
+        media_id=fields["media_id"],
+        defaults={"title": fields["title"], "image": fields["image"]},
+    )
+    board.items.add(item)
+    item.ensure_poster_cached()
+    return boards.item_data(item)
+
+
+@api
+@transaction.atomic
+def track(request, data, pk):
+    """Start tracking only on explicit request. Never change existing entries."""
+    key = text(data.get("key"), 18)
+    check(boards.KEY.fullmatch(key) and key.startswith("i"))
+    board = TierList.objects.get(owner=request.user, pk=pk)
+    item = board.items.select_for_update().get(pk=int(key[1:]))
+    check(item.media_type in boards.KINDS)
+    form_class = get_form_class(item.media_type)
+    model = form_class._meta.model
+    if model.objects.filter(user=request.user, item=item).exists():
+        message = "Уже в библиотеке. Обновите страницу для получения текущей оценки."
+        raise ValidationError(message)
+    check(data.get("status") in Status.values)
+    fields = {
+        "media_id": item.media_id,
+        "media_type": item.media_type,
+        "source": item.source,
+        "season_number": item.season_number,
+        "progress": "0",
+        "score": text(data.get("score", ""), 5),
+        "status": data["status"],
+    }
+    form = form_class(fields, instance=model(user=request.user, item=item))
+    if not form.is_valid():
+        raise ValidationError(next(iter(form.errors.values()))[0])
+    entry = form.save()
+    return {"status": entry.status, "score": entry.score}
+
+
+@api
+def share(request, data, pk):
+    """Publish a version or a reusable set, with explicit import permission."""
+    return share_summary(sharing.publish(request.user, pk, data))
+
+
+@api
+def revoke(request, _data, token):
+    """Revoke this link and its protected image URLs."""
+    Snapshot.objects.get(token=token, board__owner=request.user).delete()
+    return {"deleted": True}
+
+
+@login_not_required
+@never_cache
+@require_GET
+@limited
+def shared(request, token):
+    """Render a read-only link without disclosing the owner's private catalogue."""
+    snapshot = get_object_or_404(Snapshot, token=token)
+    targets = []
+    if request.user.is_authenticated:
+        targets = list(
+            TierList.objects.filter(owner=request.user).values("id", "title")
+        )
+    response = page(
+        request, {"shared": sharing.presentation(snapshot), "targets": targets}
+    )
+    response["Referrer-Policy"] = "no-referrer"
+    response["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
+@login_not_required
+@never_cache
+@require_GET
+@limited
+def shared_picture(request, token, pk):
+    """Authorize only the images in this frozen snapshot."""
+    return image_response(Picture.objects.filter(snapshot__token=token, pk=pk), request)
+
+
+@api
+def copy(request, data, token):
+    """Save selected cards or create a private remix."""
+    board = sharing.import_cards(request.user, token, data)
+    return summary(board) if board else {"url": reverse("tierlists:home")}

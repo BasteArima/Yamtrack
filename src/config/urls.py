@@ -30,6 +30,7 @@ urlpatterns = [
         ),
         name="javascript-catalog",
     ),
+    path("tiers/", include("tierlists.urls")),
     path("", include("app.urls")),
     path("", include("integrations.urls")),
     path("", include("users.urls")),
