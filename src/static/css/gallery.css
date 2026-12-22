@@ -39,7 +39,11 @@ html:has(.media-lightbox[open]) {
   cursor: pointer;
 }
 
-.media-lightbox button:is(:hover, :focus-visible) {
+.media-lightbox button:hover {
+  border-color: rgb(255 255 255 / 70%);
+}
+
+.media-lightbox button:focus-visible {
   background: #4f46e5;
 }
 

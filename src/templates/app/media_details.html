@@ -28,6 +28,7 @@
             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
             event.preventDefault();
             event.stopPropagation();
+            this.$refs.preview.focus({ preventScroll: true });
             this.select(this.index + (event.key === 'ArrowRight' ? 1 : -1));
           },
           startSwipe(event) {
