@@ -16,6 +16,7 @@
       document.addEventListener('alpine:init', () => {
         Alpine.data('mediaGallery', () => ({
           index: 0,
+          swipeStart: null,
           select(i) {
             const shots = this.$refs.strip.querySelectorAll('img');
             this.index = (i + shots.length) % shots.length;
@@ -28,6 +29,25 @@
             event.preventDefault();
             event.stopPropagation();
             this.select(this.index + (event.key === 'ArrowRight' ? 1 : -1));
+          },
+          startSwipe(event) {
+            this.swipeStart = null;
+            if (event.touches.length !== 1 || event.target.closest('button')) return;
+            if (window.visualViewport?.scale > 1) return;
+            const { clientX, clientY } = event.touches[0];
+            this.swipeStart = { x: clientX, y: clientY };
+          },
+          endSwipe(event) {
+            const start = this.swipeStart;
+            this.swipeStart = null;
+            if (!start || event.touches.length) return;
+            const touch = event.changedTouches[0];
+            const dx = touch.clientX - start.x;
+            const dy = touch.clientY - start.y;
+            if (Math.abs(dx) < 44 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+            // A swipe on the backdrop must not also trigger its close action.
+            if (event.cancelable) event.preventDefault();
+            this.select(this.index + (dx < 0 ? 1 : -1));
           }
         }));
       });
@@ -510,8 +530,13 @@
                     class="media-lightbox"
                     aria-labelledby="gallery-title"
                     @keydown="navigate($event)"
+                    @touchstart.passive="startSwipe($event)"
+                    @touchmove="if (swipeStart && $event.cancelable) $event.preventDefault()"
+                    @touchend="endSwipe($event)"
+                    @touchcancel="swipeStart = null"
+                    @close="swipeStart = null"
                     @click.self="$el.close()">
-              <img x-ref="preview" alt="" class="rounded-lg">
+              <img x-ref="preview" alt="" class="rounded-lg" tabindex="-1" autofocus>
               <button type="button"
                       class="gallery-close"
                       aria-label="{% trans 'Close gallery' %}"
@@ -520,6 +545,7 @@
                 <button type="button"
                         class="gallery-prev"
                         aria-label="{% trans 'Previous image' %}"
+                        @mousedown.prevent
                         @click="select(index - 1)">
                   {% include "app/icons/chevron-left.svg" with classes="w-6 h-6" %}
                 </button>
@@ -529,6 +555,7 @@
                 <button type="button"
                         class="gallery-next"
                         aria-label="{% trans 'Next image' %}"
+                        @mousedown.prevent
                         @click="select(index + 1)">
                   {% include "app/icons/chevron-right.svg" with classes="w-6 h-6" %}
                 </button>

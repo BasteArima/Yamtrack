@@ -12,11 +12,15 @@ html:has(.media-lightbox[open]) {
   padding: 0;
   color: white;
   background: rgb(5 7 10 / 92%);
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
 }
 
 .media-lightbox img {
   max-width: 96vw;
   max-height: 94dvh;
+  outline: none;
 }
 
 .media-lightbox button,

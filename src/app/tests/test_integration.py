@@ -43,8 +43,8 @@ class IntegrationTest(StaticLiveServerTestCase):
         cls.browser.close()
         cls.playwright.stop()
 
-    def test_screenshot_gallery(self):
-        """Navigate the open image without scrolling the thumbnail strip."""
+    def _gallery(self):
+        """Create a gallery with locally served images in a known order."""
         poster = f"{self.live_server_url}/static/favicon/android-chrome-512x512.png"
         item = Item.objects.create(
             media_id="gallery",
@@ -61,7 +61,12 @@ class IntegrationTest(StaticLiveServerTestCase):
             "media_details",
             args=[item.source, item.media_type, item.media_id, "gallery"],
         )
-        self.page.goto(f"{self.live_server_url}{path}")
+        return f"{self.live_server_url}{path}", urls
+
+    def test_screenshot_gallery(self):
+        """Navigate the open image without scrolling the thumbnail strip."""
+        url, urls = self._gallery()
+        self.page.goto(url)
         thumb = self.page.get_by_role("button", name="Gallery screenshot 2")
         thumb.click()
         dialog = self.page.get_by_role("dialog", name="Screenshots")
@@ -71,6 +76,7 @@ class IntegrationTest(StaticLiveServerTestCase):
         offset = strip.evaluate("el => el.scrollLeft")
         self.page.keyboard.press("ArrowRight")
         expect(preview).to_have_attribute("src", urls[2])
+        expect(preview).to_be_focused()
         expect(strip).to_have_js_property("scrollLeft", offset)
         self.page.keyboard.press("ArrowLeft")
         expect(preview).to_have_attribute("src", urls[1])
@@ -81,6 +87,12 @@ class IntegrationTest(StaticLiveServerTestCase):
         dialog.get_by_role("button", name="Next image").click()
         expect(preview).to_have_attribute("src", urls[0])
         expect(dialog).to_contain_text("1 / 4")
+        previous.dblclick()
+        expect(preview).to_have_attribute("src", urls[2])
+        expect(dialog.locator("span")).to_have_css("user-select", "none")
+        self.assertEqual(self.page.evaluate("getSelection().toString()"), "")
+        self.page.keyboard.press("Tab")
+        expect(dialog.get_by_role("button", name="Close gallery")).to_be_focused()
         self.page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
         expect(thumb).to_be_focused()
@@ -89,6 +101,44 @@ class IntegrationTest(StaticLiveServerTestCase):
         expect(preview).to_have_attribute("src", urls[1])
         dialog.get_by_role("button", name="Close gallery").click()
         expect(dialog).to_be_hidden()
+
+    def test_screenshot_swipes(self):
+        """Swipe one image at a time and ignore short or vertical gestures."""
+        url, urls = self._gallery()
+        page = self.browser.new_page(
+            viewport={"width": 390, "height": 844},
+            is_mobile=True,
+            has_touch=True,
+            storage_state=self.page.context.storage_state(),
+        )
+        self.addCleanup(page.close)
+        page.goto(url)
+        page.get_by_role("button", name="Gallery screenshot 1").tap()
+        dialog = page.get_by_role("dialog")
+        preview = dialog.locator("img")
+        expect(preview).to_have_attribute("src", urls[0])
+        touch = page.context.new_cdp_session(page)
+
+        def swipe(dx, dy):
+            for kind, points in (
+                ("touchStart", [{"x": 195, "y": 422}]),
+                ("touchMove", [{"x": 195 + dx, "y": 422 + dy}]),
+                ("touchEnd", []),
+            ):
+                touch.send(
+                    "Input.dispatchTouchEvent", {"type": kind, "touchPoints": points}
+                )
+
+        swipe(120, 10)
+        expect(preview).to_have_attribute("src", urls[-1])
+        swipe(-130, 0)
+        expect(preview).to_have_attribute("src", urls[0])
+        swipe(-20, 0)
+        expect(preview).to_have_attribute("src", urls[0])
+        swipe(-55, 120)
+        expect(preview).to_have_attribute("src", urls[0])
+        dialog.get_by_role("button", name="Next image").tap()
+        expect(preview).to_have_attribute("src", urls[1])
 
     def test_season_progress_edit(self):
         """Test the progress edit of a season."""
