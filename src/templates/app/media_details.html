@@ -1,7 +1,39 @@
 {% extends "base.html" %}
-{% load app_tags %}
+{% load static app_tags %}
 {% load humanize %}
 {% load i18n %}
+
+{% block extra_head %}
+  {% if media.gallery %}
+    <link rel="stylesheet"
+          href="{% static 'css/gallery.css' %}{% get_static_file_mtime 'css/gallery.css' %}">
+  {% endif %}
+{% endblock extra_head %}
+
+{% block js %}
+  {% if media.gallery %}
+    <script>
+      document.addEventListener('alpine:init', () => {
+        Alpine.data('mediaGallery', () => ({
+          index: 0,
+          select(i) {
+            const shots = this.$refs.strip.querySelectorAll('img');
+            this.index = (i + shots.length) % shots.length;
+            const shot = shots[this.index];
+            this.$refs.preview.alt = shot.alt;
+            this.$refs.preview.src = shot.dataset.full;
+          },
+          navigate(event) {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            event.stopPropagation();
+            this.select(this.index + (event.key === 'ArrowRight' ? 1 : -1));
+          }
+        }));
+      });
+    </script>
+  {% endif %}
+{% endblock js %}
 
 {% block title %}
   {{ media.title }}
@@ -450,35 +482,58 @@
         {% if media.gallery %}
           <section class="mb-8"
                    x-show="tab === 'overview' || tab === 'screenshots'"
-                   x-data="{ lightbox: false, current: '' }">
-            <h2 class="text-xl font-bold mb-4">
+                   x-data="mediaGallery">
+            <h2 id="gallery-title" class="text-xl font-bold mb-4">
               {% if media.media_type == MediaTypes.MANGA.value or media.media_type == MediaTypes.COMIC.value %}
                 {% trans "Covers" %}
               {% else %}
                 {% trans "Screenshots" %}
               {% endif %}
             </h2>
-            <div class="flex overflow-x-auto gap-x-4 pb-5">
+            <div x-ref="strip" class="flex overflow-x-auto gap-x-4 pb-5">
               {% for shot in media.gallery %}
-                <img src="{{ IMG_NONE }}"
-                     data-src="{{ shot.thumb }}"
-                     alt="{% blocktrans with title=media.title number=forloop.counter %}{{ title }} screenshot {{ number }}{% endblocktrans %}"
-                     class="lazyload w-96 h-48 shrink-0 object-cover rounded-lg shadow-lg cursor-pointer"
-                     @click="current = '{{ shot.full }}'; lightbox = true">
+                <button type="button"
+                        aria-haspopup="dialog"
+                        class="shrink-0 rounded-lg cursor-pointer"
+                        @click="select({{ forloop.counter0 }}); $refs.lightbox.showModal()">
+                  <img src="{{ IMG_NONE }}"
+                       data-src="{{ shot.thumb }}"
+                       data-full="{{ shot.full }}"
+                       alt="{% blocktrans with title=media.title number=forloop.counter %}{{ title }} screenshot {{ number }}{% endblocktrans %}"
+                       class="lazyload w-96 h-48 object-cover rounded-lg shadow-lg">
+                </button>
               {% endfor %}
             </div>
 
             {# Lightbox #}
-            <div x-show="lightbox"
-                 @keydown.escape.window="lightbox = false"
-                 @click="lightbox = false"
-                 class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 cursor-pointer">
-              <img :src="current"
-                   alt="{% blocktrans with title=media.title %}{{ title }} screenshot{% endblocktrans %}"
-                   class="rounded-lg"
-                   style="max-width:92vw; max-height:90vh;"
-                   @click.stop>
-            </div>
+            <dialog x-ref="lightbox"
+                    class="media-lightbox"
+                    aria-labelledby="gallery-title"
+                    @keydown="navigate($event)"
+                    @click.self="$el.close()">
+              <img x-ref="preview" alt="" class="rounded-lg">
+              <button type="button"
+                      class="gallery-close"
+                      aria-label="{% trans 'Close gallery' %}"
+                      @click="$refs.lightbox.close()">{% include "app/icons/x.svg" with classes="w-6 h-6" %}</button>
+              {% if media.gallery|length > 1 %}
+                <button type="button"
+                        class="gallery-prev"
+                        aria-label="{% trans 'Previous image' %}"
+                        @click="select(index - 1)">
+                  {% include "app/icons/chevron-left.svg" with classes="w-6 h-6" %}
+                </button>
+                <span aria-live="polite"
+                      aria-atomic="true"
+                      x-text="(index + 1) + ' / {{ media.gallery|length }}'"></span>
+                <button type="button"
+                        class="gallery-next"
+                        aria-label="{% trans 'Next image' %}"
+                        @click="select(index + 1)">
+                  {% include "app/icons/chevron-right.svg" with classes="w-6 h-6" %}
+                </button>
+              {% endif %}
+            </dialog>
           </section>
         {% endif %}
 

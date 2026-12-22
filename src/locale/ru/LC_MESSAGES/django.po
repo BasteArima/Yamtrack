@@ -2767,6 +2767,15 @@ msgstr "Скриншоты"
 msgid "Covers"
 msgstr "Обложки"
 
+msgid "Close gallery"
+msgstr "Закрыть галерею"
+
+msgid "Previous image"
+msgstr "Предыдущее изображение"
+
+msgid "Next image"
+msgstr "Следующее изображение"
+
 msgid "%(title)s screenshot %(number)s"
 msgstr "%(title)s — скриншот %(number)s"
 

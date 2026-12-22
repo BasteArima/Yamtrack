@@ -3,8 +3,11 @@ from datetime import date
 
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import expect, sync_playwright
+
+from app.models import Item, ItemScreenshot, MediaTypes, Movie, Sources
 
 
 class IntegrationTest(StaticLiveServerTestCase):
@@ -39,6 +42,53 @@ class IntegrationTest(StaticLiveServerTestCase):
         super().tearDownClass()
         cls.browser.close()
         cls.playwright.stop()
+
+    def test_screenshot_gallery(self):
+        """Navigate the open image without scrolling the thumbnail strip."""
+        poster = f"{self.live_server_url}/static/favicon/android-chrome-512x512.png"
+        item = Item.objects.create(
+            media_id="gallery",
+            source=Sources.MANUAL,
+            media_type=MediaTypes.MOVIE,
+            title="Gallery",
+            image=poster,
+        )
+        Movie.objects.create(item=item, user=self.user)
+        urls = [f"{poster}?shot={i}" for i in range(4)]
+        for i, url in enumerate(urls):
+            ItemScreenshot.objects.create(item=item, position=i, url=url)
+        path = reverse(
+            "media_details",
+            args=[item.source, item.media_type, item.media_id, "gallery"],
+        )
+        self.page.goto(f"{self.live_server_url}{path}")
+        thumb = self.page.get_by_role("button", name="Gallery screenshot 2")
+        thumb.click()
+        dialog = self.page.get_by_role("dialog", name="Screenshots")
+        preview = dialog.get_by_role("img", name="Gallery screenshot")
+        expect(preview).to_have_attribute("src", urls[1])
+        strip = self.page.locator('[x-ref="strip"]')
+        offset = strip.evaluate("el => el.scrollLeft")
+        self.page.keyboard.press("ArrowRight")
+        expect(preview).to_have_attribute("src", urls[2])
+        expect(strip).to_have_js_property("scrollLeft", offset)
+        self.page.keyboard.press("ArrowLeft")
+        expect(preview).to_have_attribute("src", urls[1])
+        previous = dialog.get_by_role("button", name="Previous image")
+        previous.click()
+        previous.click()
+        expect(preview).to_have_attribute("src", urls[-1])
+        dialog.get_by_role("button", name="Next image").click()
+        expect(preview).to_have_attribute("src", urls[0])
+        expect(dialog).to_contain_text("1 / 4")
+        self.page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        expect(thumb).to_be_focused()
+        expect(strip).to_have_js_property("scrollLeft", offset)
+        thumb.press("Enter")
+        expect(preview).to_have_attribute("src", urls[1])
+        dialog.get_by_role("button", name="Close gallery").click()
+        expect(dialog).to_be_hidden()
 
     def test_season_progress_edit(self):
         """Test the progress edit of a season."""
